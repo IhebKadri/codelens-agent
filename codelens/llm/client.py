@@ -1,0 +1,244 @@
+"""LLM client with disk caching, retries, rate limiting and failover."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+import time
+from typing import Any
+
+import jsonschema
+from jsonschema import ValidationError
+
+from codelens.config import Config
+from codelens.llm.cache import DiskCache, make_cache_key
+from codelens.llm.providers import (
+    ProviderError,
+    RateLimitError,
+    TimeoutError,
+    build_provider,
+)
+from codelens.llm.ratelimit import RateLimiter
+from codelens.llm.stats import LOGGER
+
+REPAIR_SUFFIX = (
+    "\n\nThe previous response was invalid JSON for the schema. Error: {error}. "
+    "Return corrected JSON only."
+)
+
+
+def _strip_fences(text: str) -> str:
+    """Remove a single markdown code fence around a JSON response."""
+
+    value = text.strip()
+    if value.startswith("```"):
+        value = value.split("\n", 1)[-1]
+        if value.rstrip().endswith("```"):
+            value = value.rstrip()[:-3]
+    return value.strip()
+
+
+class LLMClient:
+    """Generate structured (or plain) LLM responses through a failover chain."""
+
+    def __init__(self, config: Config, stage: str = "generic") -> None:
+        self.config = config
+        self.stage = str(stage)
+        self.cache = DiskCache(config.cache_dir)
+        self.rate_limiter = RateLimiter(config.rpm)
+        entries = config.llm or [("mock", "mock-v1")]
+        self.providers = [build_provider(name, config) for name, _model in entries]
+        LOGGER.configure(config.runs_dir)
+
+    @staticmethod
+    def _prompt_hash(prompt: str) -> str:
+        return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _validate(text: str, schema: dict[str, Any] | None) -> Any:
+        if schema is None:
+            # No wire format requested: return the provider text verbatim.
+            return text
+        data = json.loads(_strip_fences(text))
+        jsonschema.validate(instance=data, schema=schema)
+        return data
+
+    def _log(
+        self,
+        stage: str,
+        provider: str,
+        model: str,
+        prompt_hash: str,
+        cache_hit: bool,
+        attempts: int,
+        ok: bool,
+        latency_ms: float,
+        error: str = "",
+    ) -> None:
+        LOGGER.log(
+            stage,
+            provider,
+            model,
+            prompt_hash,
+            cache_hit,
+            attempts,
+            ok,
+            latency_ms,
+            error,
+        )
+
+    def generate(
+        self,
+        prompt: str,
+        schema: dict[str, Any] | None = None,
+        stage: str | None = None,
+        tag: str = "",
+        temperature: float | None = None,
+        max_tokens: int = 1024,
+    ) -> dict[str, Any] | str:
+        """Return one validated response, using cache, retries and failover.
+
+        ``tag`` is accepted for call-site readability (for example
+        ``"function:sign"``); the cache key intentionally depends only on the
+        provider, model, prompt, schema and decoding parameters.
+        """
+
+        del tag  # documented, intentionally not part of the cache key
+        started = time.perf_counter()
+        stage_name = stage or self.stage
+        temperature = 0.0 if temperature is None else float(temperature)
+        prompt_hash = self._prompt_hash(prompt)
+        entries = self.config.llm or [("mock", "mock-v1")]
+        primary = entries[0]
+        primary_key = make_cache_key(
+            primary[0], primary[1], prompt, schema, temperature, max_tokens
+        )
+
+        def elapsed_ms() -> float:
+            return (time.perf_counter() - started) * 1000.0
+
+        # Fast path: the first provider's key is the canonical request key.
+        cached = self.cache.get(primary_key)
+        if cached is not None:
+            self._log(
+                stage_name, primary[0], primary[1], prompt_hash,
+                True, 0, True, elapsed_ms(),
+            )
+            return cached
+
+        failures: list[str] = []
+        total_attempts = 0
+        max_attempts = max(1, int(self.config.max_retries))
+
+        for (provider_name, model), provider in zip(entries, self.providers):
+            key = (
+                primary_key
+                if (provider_name, model) == primary
+                else make_cache_key(
+                    provider_name, model, prompt, schema, temperature, max_tokens
+                )
+            )
+            # A previous failover may have populated this provider's key.
+            cached = self.cache.get(key)
+            if cached is not None:
+                self._log(
+                    stage_name, provider_name, model, prompt_hash,
+                    True, 0, True, elapsed_ms(),
+                )
+                return cached
+
+            if not provider.has_key():
+                failures.append(f"{provider_name}/{model}: no API key")
+                continue
+            try:
+                parked_until = float(getattr(provider, "cooldown_until", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                parked_until = 0.0
+            if parked_until > time.time() or self.rate_limiter.is_cooling_down(provider_name):
+                failures.append(f"{provider_name}/{model}: cooling down")
+                continue
+
+            attempts = 0
+            for index in range(max_attempts):
+                self.rate_limiter.wait(provider_name)
+                attempts += 1
+                try:
+                    raw = provider.generate(
+                        prompt,
+                        model,
+                        schema,
+                        temperature,
+                        max_tokens,
+                        self.config.timeout,
+                    )
+                    try:
+                        result = self._validate(raw, schema)
+                    except (ValueError, TypeError, ValidationError) as exc:
+                        # Exactly one schema-repair attempt per bad response.
+                        repair_prompt = prompt + REPAIR_SUFFIX.format(error=exc)
+                        self.rate_limiter.wait(provider_name)
+                        attempts += 1
+                        repaired = provider.generate(
+                            repair_prompt,
+                            model,
+                            schema,
+                            temperature,
+                            max_tokens,
+                            self.config.timeout,
+                        )
+                        result = self._validate(repaired, schema)
+
+                    try:
+                        self.cache.put(key, result)
+                    except OSError:
+                        pass  # caching must never turn a successful call into a failure
+                    self._log(
+                        stage_name, provider_name, model, prompt_hash,
+                        False, attempts, True, elapsed_ms(),
+                    )
+                    return result
+
+                except RateLimitError as exc:
+                    self.rate_limiter.set_cooldown(provider_name, 60.0)
+                    provider.cooldown_until = time.time() + 60.0
+                    failures.append(
+                        f"{provider_name}/{model}: rate limited "
+                        f"(HTTP {exc.status_code or 429})"
+                    )
+                    break
+                except (TimeoutError, ProviderError) as exc:
+                    failures.append(
+                        f"{provider_name}/{model}: provider error: {exc}"
+                        + (f" (HTTP {exc.status_code})" if exc.status_code else "")
+                    )
+                    if index + 1 < max_attempts:
+                        time.sleep(0.5 * (2**index) + random.uniform(0.0, 0.1))
+                    continue
+                except Exception as exc:  # invalid repair, malformed response, ...
+                    failures.append(
+                        f"{provider_name}/{model}: {type(exc).__name__}: {exc}"
+                    )
+                    break
+
+            # Exhausted retries (or a rate limit): try the next provider.
+            total_attempts += attempts
+            continue
+
+        self._log(
+            stage_name,
+            entries[0][0],
+            entries[0][1],
+            prompt_hash,
+            False,
+            total_attempts,
+            False,
+            elapsed_ms(),
+            error="all providers failed",
+        )
+        raise RuntimeError("All LLM providers failed: " + "; ".join(failures))
+
+    def stats(self) -> dict[str, dict[str, int]]:
+        """Aggregated counters from the global call logger."""
+
+        return LOGGER.summary()

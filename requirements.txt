@@ -1,0 +1,13 @@
+# Free and open-source dependencies. Python 3.10+ (tested on 3.11).
+tree-sitter==0.24.0
+tree-sitter-python==0.23.6
+networkx==3.6.1
+jsonschema==4.26.0
+requests==2.34.2
+PyYAML==6.0.4
+pyvis==0.3.2
+mkdocs==1.6.1
+GitPython==3.2.1
+reportlab==5.1.0
+pypdf==7.1.1
+pytest==9.2.0

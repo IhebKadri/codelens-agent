@@ -1,0 +1,151 @@
+"""Environment-driven configuration for the CodeLens pipeline.
+
+The whole LLM failover chain is expressed by one environment line, for example::
+
+    CODELENS_LLM=gemini/gemini-2.2-flash-lite,groq/llama-3.3-70b-versatile,mock/mock-v1
+
+The order of the entries is the failover order used by
+:class:`codelens.llm.client.LLMClient`.  An optional ``.env`` file in the current
+working directory is parsed with a tiny ``KEY=VALUE`` reader so that no extra
+dependency is required.  Values already present in ``os.environ`` always win.
+
+No secret value is ever printed by this module; only the fact that a key is
+present or absent is reported by the probe script.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+DEFAULT_LLM = "mock/mock-v1"
+
+# Environment variable names read by from_env(), with their documented defaults.
+_INTEGRAL: dict[str, int] = {
+    "CODELENS_MAX_RETRIES": 3,
+    "CODELENS_RPM": 25,
+    "CODELENS_TIMEOUT": 45,
+    "CODELENS_MAX_FUNCTIONS": 16,
+    "CODELENS_MAX_MODULES": 10,
+    "CODELENS_MAX_SUBSYSTEMS": 3,
+    "CODELENS_SEED": 13,
+    "CODELENS_MAX_CLAIMS_PER_DOC": 4,
+    "CODELENS_MAX_AGENT_TOOL_TURNS": 2,
+    "CODELENS_MAX_QA_CHUNKS": 5,
+}
+_TEXT: dict[str, str] = {
+    "CODELENS_CACHE_DIR": ".codelens/cache",
+    "CODELENS_RUNS_DIR": "runs",
+    "CODELENS_DATA_DIR": "data",
+}
+
+
+def read_dotenv(path: str | Path = ".env") -> dict[str, str]:
+    """Return the KEY=VALUE pairs of a simple dotenv file.
+
+    Comments, blank lines, optional ``export`` prefixes and matching quotes are
+    supported.  A missing or unreadable file simply yields an empty mapping.
+    """
+
+    file = Path(path)
+    if not file.is_file():
+        return {}
+    try:
+        lines = file.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError):
+        return {}
+
+    values: dict[str, str] = {}
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        values[key] = value
+    return values
+
+
+def parse_llm_line(value: str | None) -> list[tuple[str, str]]:
+    """Parse ``provider/model,provider/model`` into a failover-ordered list."""
+
+    entries: list[tuple[str, str]] = []
+    for item in (value or "").split(","):
+        item = item.strip()
+        if not item or "/" not in item:
+            continue
+        provider, model = item.split("/", 1)
+        provider, model = provider.strip().lower(), model.strip()
+        if provider and model:
+            entries.append((provider, model))
+    # An empty/malformed setting must never disable the offline fallback.
+    return entries or [("mock", "mock-v1")]
+
+
+@dataclass
+class Config:
+    """Runtime configuration shared by every pipeline stage."""
+
+    llm: list[tuple[str, str]] = field(default_factory=lambda: [("mock", "mock-v1")])
+    cache_dir: str = ".codelens/cache"
+    runs_dir: str = "runs"
+    data_dir: str = "data"
+    max_retries: int = 3
+    rpm: int = 25
+    timeout: int = 45
+    max_functions: int = 16
+    max_modules: int = 10
+    max_subsystems: int = 3
+    seed: int = 13
+    max_claims_per_doc: int = 4
+    max_agent_tool_turns: int = 2
+    max_qa_chunks: int = 5
+
+    @property
+    def providers(self) -> list[tuple[str, str]]:
+        """Alias used by callers that prefer the ``providers`` name."""
+
+        return self.llm
+
+    @classmethod
+    def from_env(cls, dotenv: str | Path = ".env") -> "Config":
+        """Build a Config from ``os.environ`` plus an optional dotenv file."""
+
+        file_values = read_dotenv(dotenv)
+        # Publish dotenv values without overwriting real environment variables;
+        # providers then see API keys through the single os.environ interface.
+        for key, value in file_values.items():
+            os.environ.setdefault(key, value)
+
+        def text(key: str, default: str) -> str:
+            value = os.environ.get(key)
+            return default if value is None or value == "" else value
+
+        def number(key: str, default: int) -> int:
+            raw = os.environ.get(key)
+            if raw is None or raw == "":
+                return default
+            try:
+                return int(raw)
+            except ValueError:
+                return default
+
+        values: dict[str, Any] = {
+            "llm": parse_llm_line(text("CODELENS_LLM", DEFAULT_LLM)),
+        }
+        for key, default in _TEXT.items():
+            values[key[len("CODELENS_") :].lower()] = text(key, default)
+        for key, default in _INTEGRAL.items():
+            values[key[len("CODELENS_") :].lower()] = number(key, default)
+        return cls(**values)

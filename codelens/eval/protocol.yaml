@@ -1,0 +1,66 @@
+# FROZEN EVALUATION PROTOCOL -- v1.0
+# Written before any system code. Do not tune prompts, questions or metrics
+# after looking at results; create protocol_v2.yaml instead.
+version: "1.0"
+seed: 13
+temperature: 0.0
+created: "2026-11-23"
+question_file: codelens/eval/questions.json
+question_count: 40
+
+repositories:
+  - name: itsdangerous
+    url: https://github.com/pallets/itsdangerous.git
+    ref: "2.2.0"
+    commit: 096c8d42545d3b68ea21a4f890fb2b2d8979c0bd
+    primary: true
+  - name: pluggy
+    url: https://github.com/pytest-dev/pluggy.git
+    ref: "1.5.0"
+    commit: f8aa4a009716a7994f2f6c1947d9fa69feccbdd5
+    primary: false
+
+config:
+  max_functions: 16
+  max_modules: 10
+  max_subsystems: 3
+  max_claims_per_doc: 4
+  max_agent_tool_turns: 2
+  max_qa_chunks: 5
+  chunk_chars: 3200
+  baseline_chunks_per_repo: 12
+
+runs:
+  full:            {graph: true,  exploration: true,  verifier: true}
+  no_graph:        {graph: false, exploration: true,  verifier: true}
+  no_exploration:  {graph: true,  exploration: false, verifier: true}
+  no_verifier:     {graph: true,  exploration: true,  verifier: false}
+  naive_baseline:  {graph: false, exploration: false, verifier: false, chunk_summarize: true}
+
+primary_metric: answer_accuracy
+secondary_metrics: [evidence_hit, faithfulness, initial_faithfulness, citation_precision]
+
+metrics:
+  answer_accuracy: >-
+    A question is correct iff any case-insensitive gold term from the frozen
+    question set appears in the answer. No LLM judge is used.
+  evidence_hit: >-
+    Correct iff at least one answer citation names the gold evidence file and
+    its [start,end] interval overlaps the gold interval expanded by 3 lines.
+  faithfulness: >-
+    Fraction of final documentation claims marked supported by the independent
+    verifier against their own cited code. initial_faithfulness is measured
+    before verification (pre-rewrite).
+  citation_precision: >-
+    Fraction of documentation citations whose file exists and whose line range
+    is inside the file.
+
+# Call budget frozen before implementation. Computed by scripts/estimate_calls.py.
+call_budget:
+  docs_calls_per_repo: 90          # 30 units x (2 exploration + 1 verification)
+  qa_calls_full: 40
+  qa_calls_ablation: 32            # only primary repo questions
+  naive_calls: 12
+  estimated_total: 570
+  retry_headroom: 0.10
+  estimated_with_retries: 627

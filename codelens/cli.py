@@ -1,0 +1,220 @@
+"""Single entry point for every CodeLens command.
+
+    python -m codelens.cli <command> --help
+
+`reproduce` is the one-command reproduction of the full experiment.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import runpy
+import sys
+from pathlib import Path
+from typing import Any
+
+from codelens.config import Config
+from codelens.models import DocUnit
+from codelens.reporting import build_report
+
+
+def _load_docs(path: Path) -> list[DocUnit]:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    items = payload["docs"] if isinstance(payload, dict) and "docs" in payload else payload
+    return [DocUnit.from_dict(d) for d in items]
+
+
+def _run_script(script: str) -> None:
+    """Run a standalone helper script with a clean argv (no CLI subcommand)."""
+    original = list(sys.argv)
+    try:
+        sys.argv = [script]
+        runpy.run_path(script, run_name="__main__")
+    finally:
+        sys.argv = original
+
+
+def _find(run_dir: Path, filename: str) -> Path:
+    direct = run_dir / filename
+    if direct.is_file():
+        return direct
+    matches = sorted(run_dir.rglob(filename))
+    if not matches:
+        raise FileNotFoundError(f"No {filename} under {run_dir}")
+    return matches[0]
+
+
+def _store(run_dir: Path):
+    from codelens.graph.store import GraphStore
+
+    return GraphStore.load(_find(run_dir, "graph.json"))
+
+
+def cmd_analyze(args: argparse.Namespace, config: Config) -> None:
+    from codelens.graph.store import GraphStore
+
+    store = GraphStore.build(Path(args.repo), config)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    store.save(out / "graph.json")
+    print(f"nodes={store.graph.number_of_nodes()} edges={store.graph.number_of_edges()} "
+          f"-> {out / 'graph.json'}")
+
+
+def cmd_document(args: argparse.Namespace, config: Config) -> None:
+    from codelens.agent.explore import ExplorationAgent
+    from codelens.llm.client import LLMClient
+    from codelens.verify import Verifier
+
+    store = _store(Path(args.out)) if (Path(args.out) / "graph.json").is_file() else None
+    if store is None:
+        from codelens.graph.store import GraphStore
+        store = GraphStore.build(Path(args.repo), config)
+        store.save(Path(args.out) / "graph.json")
+    llm = LLMClient(config, stage="documentation")
+    agent = ExplorationAgent(store, llm, config)
+    docs = agent.document_repo(
+        use_graph=not args.no_graph,
+        use_exploration=not args.no_exploration,
+        config_name=args.config_name,
+    )
+    if not args.no_verifier:
+        Verifier(store, llm).verify_all(docs)
+    Path(args.out).mkdir(parents=True, exist_ok=True)
+    (Path(args.out) / "docs.json").write_text(
+        json.dumps({"docs": [d.to_dict() for d in docs]}, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    print(f"wrote {len(docs)} documentation units to {Path(args.out) / 'docs.json'}")
+
+
+def cmd_site(args: argparse.Namespace, config: Config) -> None:
+    from codelens.docs.render import render_site
+    from codelens.graph.visualize import render_graph
+
+    run = Path(args.run)
+    docs = _load_docs(_find(run, "docs.json"))
+    store = _store(run)
+    out = Path(args.out)
+    print(render_site(docs, store, out))
+    print(render_graph(store, out / "graph.html"))
+
+
+def cmd_ask(args: argparse.Namespace, config: Config) -> None:
+    from codelens.llm.client import LLMClient
+    from codelens.qa.answer import answer_question
+
+    run = Path(args.run)
+    docs = _load_docs(_find(run, "docs.json"))
+    store = _store(run)
+    question = " ".join(args.question)
+    llm = LLMClient(config, stage="qa")
+    answer = answer_question(llm, docs, store, question, "cli")
+    print(answer.answer)
+    for cit in answer.citations:
+        print(f"  [{cit.file}:{cit.start_line}-{cit.end_line}]")
+
+
+def cmd_update(args: argparse.Namespace, config: Config) -> None:
+    from codelens.llm.client import LLMClient
+    from codelens.update import apply_update
+
+    llm = LLMClient(config, stage="update")
+    report = apply_update(
+        args.run, args.repo, llm, config, since=args.since,
+        use_graph=not args.no_graph, use_exploration=not args.no_exploration,
+        use_verifier=not args.no_verifier,
+    )
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+
+
+def cmd_eval(args: argparse.Namespace, config: Config) -> None:
+    from codelens.eval.run import run_evaluation
+
+    run_evaluation(config, args.out, args.runs)
+
+
+def cmd_reproduce(args: argparse.Namespace, config: Config) -> None:
+    from codelens.eval.fetch_repos import fetch_one, load_specs
+    from codelens.eval.run import run_evaluation
+    from codelens.docs.render import render_site
+    from codelens.graph.visualize import render_graph
+
+    out = Path(args.out)
+    for spec in load_specs():
+        path = fetch_one(spec, Path(config.data_dir))
+        print(f"repository {spec.name}: {path}")
+    run_evaluation(config, out, progress=True)
+    docs = _load_docs(_find(out / "full", "docs.json"))
+    store = _store(out / "full")
+    print(render_site(docs, store, out / "site"))
+    print(render_graph(store, out / "site" / "graph.html"))
+    paths = build_report(out, "report")
+    for name, path in paths.items():
+        print(f"report ({name}): {path}")
+    print(f"summary: {out / 'summary.json'}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="codelens", description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("analyze", help="deterministic tree-sitter + NetworkX graph")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--out", default="runs/analysis")
+    p.set_defaults(func=cmd_analyze)
+
+    p = sub.add_parser("document", help="exploration agent + verifier")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--out", default="runs/manual")
+    p.add_argument("--config-name", default="full")
+    p.add_argument("--no-graph", action="store_true")
+    p.add_argument("--no-exploration", action="store_true")
+    p.add_argument("--no-verifier", action="store_true")
+    p.set_defaults(func=cmd_document)
+
+    p = sub.add_parser("site", help="MkDocs site + pyvis graph")
+    p.add_argument("--run", required=True)
+    p.add_argument("--out", default="site")
+    p.set_defaults(func=cmd_site)
+
+    p = sub.add_parser("ask", help="graph-and-docs grounded question answering")
+    p.add_argument("--run", required=True)
+    p.add_argument("question", nargs="+")
+    p.set_defaults(func=cmd_ask)
+
+    p = sub.add_parser("update", help="regenerate docs affected by a git diff")
+    p.add_argument("--run", required=True)
+    p.add_argument("--repo", required=True)
+    p.add_argument("--since", default="HEAD~1")
+    p.add_argument("--no-graph", action="store_true")
+    p.add_argument("--no-exploration", action="store_true")
+    p.add_argument("--no-verifier", action="store_true")
+    p.set_defaults(func=cmd_update)
+
+    p = sub.add_parser("eval", help="run frozen evaluation (full, baseline, ablations)")
+    p.add_argument("--out", default="results")
+    p.add_argument("--runs", nargs="*", default=None)
+    p.set_defaults(func=cmd_eval)
+
+    p = sub.add_parser("estimate", help="estimate LLM calls before running anything")
+    p.set_defaults(func=lambda a, c: _run_script("scripts/estimate_calls.py"))
+
+    p = sub.add_parser("probe", help="one-call free-tier quota probe")
+    p.set_defaults(func=lambda a, c: _run_script("scripts/probe_quota.py"))
+
+    p = sub.add_parser("reproduce", help="one command to reproduce all results and the report")
+    p.add_argument("--out", default="results")
+    p.set_defaults(func=cmd_reproduce)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
+    config = Config.from_env()
+    args.func(args, config)
+
+
+if __name__ == "__main__":
+    main()

@@ -35,11 +35,33 @@ _INTEGRAL: dict[str, int] = {
     "CODELENS_MAX_CLAIMS_PER_DOC": 4,
     "CODELENS_MAX_AGENT_TOOL_TURNS": 2,
     "CODELENS_MAX_QA_CHUNKS": 5,
+    "CODELENS_MAX_TOTAL_CALLS": 1000,
+}
+# Hard bounds stop a bad .env from turning into a cost or resource incident.
+_BOUNDS: dict[str, tuple[int, int]] = {
+    "CODELENS_MAX_RETRIES": (1, 5),
+    "CODELENS_RPM": (1, 60),
+    "CODELENS_TIMEOUT": (5, 120),
+    "CODELENS_COOLDOWN_WAIT": (0, 300),
+    "CODELENS_MAX_FUNCTIONS": (0, 50),
+    "CODELENS_MAX_MODULES": (0, 100),
+    "CODELENS_MAX_SUBSYSTEMS": (0, 20),
+    "CODELENS_SEED": (0, 2_147_483_647),
+    "CODELENS_MAX_CLAIMS_PER_DOC": (1, 8),
+    "CODELENS_MAX_AGENT_TOOL_TURNS": (0, 5),
+    "CODELENS_MAX_QA_CHUNKS": (1, 20),
+    "CODELENS_MAX_TOTAL_CALLS": (1, 100_000),
 }
 _TEXT: dict[str, str] = {
     "CODELENS_CACHE_DIR": ".codelens/cache",
     "CODELENS_RUNS_DIR": "runs",
     "CODELENS_DATA_DIR": "data",
+}
+_DOTENV_KEYS = set(_INTEGRAL) | set(_TEXT) | {
+    "CODELENS_LLM",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GROQ_API_KEY",
 }
 
 
@@ -113,6 +135,7 @@ class Config:
     max_claims_per_doc: int = 4
     max_agent_tool_turns: int = 2
     max_qa_chunks: int = 5
+    max_total_calls: int = 1000
 
     @property
     def providers(self) -> list[tuple[str, str]]:
@@ -141,10 +164,12 @@ class Config:
         """Build a Config from ``os.environ`` plus an optional dotenv file."""
 
         file_values = read_dotenv(dotenv)
-        # Publish dotenv values without overwriting real environment variables;
-        # providers then see API keys through the single os.environ interface.
+        # Publish only known dotenv keys without overwriting real environment
+        # variables. A cloned repository must not be able to set PYTHONPATH or
+        # arbitrary provider settings just by shipping a .env file.
         for key, value in file_values.items():
-            os.environ.setdefault(key, value)
+            if key in _DOTENV_KEYS:
+                os.environ.setdefault(key, value)
 
         def text(key: str, default: str) -> str:
             value = os.environ.get(key)
@@ -155,9 +180,11 @@ class Config:
             if raw is None or raw == "":
                 return default
             try:
-                return int(raw)
+                value = int(raw)
             except ValueError:
                 return default
+            lower, upper = _BOUNDS.get(key, (1, 100_000))
+            return max(lower, min(upper, value))
 
         values: dict[str, Any] = {
             "llm": parse_llm_line(text("CODELENS_LLM", DEFAULT_LLM)),

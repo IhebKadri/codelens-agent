@@ -7,6 +7,7 @@ edge colours encode their kinds.
 
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 from typing import Any
@@ -92,11 +93,13 @@ def render_graph(store: Any, out_html: Path) -> Path:
         kind = _kind_of(attrs)
         name = str(attrs.get("name") or attrs.get("qualname") or node_id)
         label = name if len(name) <= 42 else name[:39] + "..."
+        label = html.escape(label, quote=True)
         file_name = str(attrs.get("file") or "")
         lines = f"{attrs.get('start_line', '?')}-{attrs.get('end_line', '?')}"
         title = f"{kind or 'node'}: {node_id}"
         if file_name:
             title += f"\n{file_name}:{lines}"
+        title = html.escape(title, quote=True)
         net.add_node(
             str(node_id),
             label=label,

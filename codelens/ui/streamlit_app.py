@@ -11,6 +11,7 @@ from __future__ import annotations
 import html as html_lib
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -63,29 +64,67 @@ def _sidebar_config() -> tuple[Config, bool]:
         value=default_chain,
         help="One line: provider/model,provider/model. No mock fallback.",
     )
-    gemini_key = st.sidebar.text_input(
-        "GEMINI_API_KEY", value="", type="password",
+    st.sidebar.text_input(
+        "GEMINI_API_KEY", type="password",
         placeholder="leave blank to use .env",
+        key="key::GEMINI_API_KEY",
     )
-    groq_key = st.sidebar.text_input(
-        "GROQ_API_KEY", value="", type="password",
+    st.sidebar.text_input(
+        "GROQ_API_KEY", type="password",
         placeholder="leave blank to use .env",
+        key="key::GROQ_API_KEY",
     )
-    st.sidebar.caption("Keys are used for this session only; .env is not modified.")
+    st.sidebar.caption(
+        "Typed keys stay in this browser session and are applied only while a "
+        "call is running. .env is never modified."
+    )
 
     if "mock/" in chain.lower():
         raise ValueError("mock is disabled in the GUI. Use a real Gemini/Groq provider.")
 
     os.environ["CODELENS_LLM"] = chain
-    if gemini_key:
-        os.environ["GEMINI_API_KEY"] = gemini_key
-    if groq_key:
-        os.environ["GROQ_API_KEY"] = groq_key
+    config = Config.from_env()
+    return config, _provider_ready(config)
+
+
+@contextmanager
+def _temporary_keys():
+    """Apply browser-session keys for one call, then restore the environment."""
+
+    names = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY")
+    saved = {name: os.environ.get(name) for name in names}
+    for name in names:
+        value = str(st.session_state.get(f"key::{name}", "") or "").strip()
+        if value:
+            os.environ[name] = value
+    try:
+        yield
+    finally:
+        for name, previous in saved.items():
+            if previous is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = previous
+
+
+def _provider_ready(config: Config) -> bool:
+    """Check real keys from .env or from the current browser session."""
 
     from codelens.workspace import provider_ready
 
-    config = Config.from_env()
-    return config, provider_ready(config)
+    if provider_ready(config):
+        return True
+    gemini = bool(
+        st.session_state.get("key::GEMINI_API_KEY")
+        or st.session_state.get("key::GOOGLE_API_KEY")
+    )
+    groq = bool(st.session_state.get("key::GROQ_API_KEY"))
+    for name, _model in config.llm:
+        if name == "gemini" and gemini:
+            return True
+        if name == "groq" and groq:
+            return True
+    return False
 
 
 def _run_dirs(root: Path) -> list[Path]:
@@ -148,7 +187,9 @@ def _load_store(run_dir: Path, metrics: dict[str, Any]) -> Any:
         try:
             from codelens.graph.store import GraphStore
 
-            return GraphStore.load(snapshot)
+            store = GraphStore.load(snapshot)
+            store.repo_path = _repo_path(run_dir, metrics)
+            return store
         except Exception:
             pass
     return _FileOnlyStore(_repo_path(run_dir, metrics))
@@ -180,7 +221,10 @@ def _graph_file(run_dir: Path, paths: dict[str, Any] | None = None) -> Path | No
 
 
 def _render_graph_inline(
-    run_dir: Path, paths: dict[str, Any] | None = None, key_prefix: str = "graph"
+    run_dir: Path,
+    paths: dict[str, Any] | None = None,
+    key_prefix: str = "graph",
+    allow_inline: bool = False,
 ) -> None:
     graph_file = _graph_file(run_dir, paths)
     if graph_file is None:
@@ -193,7 +237,12 @@ def _render_graph_inline(
         st.error(f"Could not read the graph: {exc}")
         return
 
-    if len(raw) > _MAX_GRAPH_HTML:
+    if not allow_inline:
+        st.caption(
+            "This run was not generated in the current browser session, so its "
+            "HTML is offered as a download only."
+        )
+    elif len(raw) > _MAX_GRAPH_HTML:
         st.warning("The graph page is unusually large; use the download link below.")
     else:
         from streamlit.components.v1 import html as component_html
@@ -327,15 +376,18 @@ def _render_qa_inline(
 
     from codelens.llm.client import LLMClient
 
-    llm = LLMClient(config, stage="qa")
     with st.spinner("Retrieving documentation and answering..."):
         try:
-            answer = answer_question(
-                llm, docs, _load_store(run_dir, metrics), question.strip(),
-                qid="ui-question",
-            )
+            with _temporary_keys():
+                llm = LLMClient(config, stage="qa")
+                answer = answer_question(
+                    llm, docs, _load_store(run_dir, metrics), question.strip(),
+                    qid="ui-question",
+                )
         except Exception as exc:  # noqa: BLE001 - UI must show a clean error
-            st.error(str(exc))
+            from codelens.security import redact
+
+            st.error(redact(str(exc)))
             return
     payload = answer.to_dict()
     st.session_state[answer_key] = payload
@@ -349,6 +401,7 @@ def _render_results_workspace(
     *,
     result: dict[str, Any] | None = None,
     key_prefix: str = "results",
+    allow_inline_graph: bool = False,
 ) -> None:
     run_dir = Path(run_dir)
     metrics = _load_metrics(run_dir) or (result or {})
@@ -369,7 +422,10 @@ def _render_results_workspace(
     with tabs[0]:
         _render_docs_inline(docs, run_dir, key_prefix=f"{key_prefix}::docs")
     with tabs[1]:
-        _render_graph_inline(run_dir, paths, key_prefix=f"{key_prefix}::graph")
+        _render_graph_inline(
+            run_dir, paths, key_prefix=f"{key_prefix}::graph",
+            allow_inline=allow_inline_graph,
+        )
     with tabs[2]:
         _render_qa_inline(run_dir, docs, metrics, config, keys_ready, key_prefix=f"{key_prefix}::qa")
         if result and result.get("answer"):
@@ -410,8 +466,14 @@ def _show_result(
     st.session_state["last_run_dir"] = str(run_dir)
     st.session_state["last_result"] = result
     st.session_state.pop(f"qa::{run_dir.resolve()}", None)
+    trusted = set(st.session_state.get("trusted_graph_files", set()))
+    graph_file = _graph_file(run_dir, result.get("paths") or {})
+    if graph_file is not None:
+        trusted.add(str(graph_file.resolve()))
+        st.session_state["trusted_graph_files"] = trusted
     _render_results_workspace(
-        run_dir, config, keys_ready, result=result, key_prefix=key_prefix
+        run_dir, config, keys_ready, result=result, key_prefix=key_prefix,
+        allow_inline_graph=True,
     )
 
 
@@ -467,20 +529,23 @@ def _render_run_tab(config: Config, keys_ready: bool) -> None:
 
         try:
             with st.spinner("Working through the rate-limited LLM stages..."):
-                result = run_workspace(
-                    repo,
-                    Path(out_path).expanduser(),
-                    run_config,
-                    use_graph=use_graph,
-                    use_exploration=use_exploration,
-                    use_verifier=use_verifier,
-                    config_name=config_name,
-                    question=question or None,
-                    progress=ui_progress,
-                )
+                with _temporary_keys():
+                    result = run_workspace(
+                        repo,
+                        Path(out_path).expanduser(),
+                        run_config,
+                        use_graph=use_graph,
+                        use_exploration=use_exploration,
+                        use_verifier=use_verifier,
+                        config_name=config_name,
+                        question=question or None,
+                        progress=ui_progress,
+                    )
         except (ValueError, FileNotFoundError, RuntimeError) as exc:
+            from codelens.security import redact
+
             status.caption("Stopped.")
-            st.error(str(exc))
+            st.error(redact(str(exc)))
             st.caption(
                 "If this was a quota error, wait for the cooldown shown above "
                 "or lower CODELENS_RPM in .env, then retry."
@@ -494,8 +559,14 @@ def _render_run_tab(config: Config, keys_ready: bool) -> None:
 
     last_dir = st.session_state.get("last_run_dir")
     if not just_rendered and last_dir and Path(last_dir).is_dir():
+        trusted = set(st.session_state.get("trusted_graph_files", set()))
+        graph_file = _graph_file(Path(last_dir))
+        allow = graph_file is not None and str(graph_file.resolve()) in trusted
         with st.expander("Reopen the last run results", expanded=False):
-            _render_results_workspace(Path(last_dir), config, keys_ready, key_prefix="last")
+            _render_results_workspace(
+                Path(last_dir), config, keys_ready, key_prefix="last",
+                allow_inline_graph=allow,
+            )
 
 
 def _render_browse_tab(config: Config, keys_ready: bool) -> None:

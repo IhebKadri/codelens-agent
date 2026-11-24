@@ -13,6 +13,7 @@ from .build import build_graph
 
 GRAPH_FILENAME = "graph.json"
 MAX_DEPENDENTS = 200
+MAX_TRACE_PATHS = 20
 
 
 def _sort_key(attrs: dict[str, Any]) -> tuple[Any, ...]:
@@ -211,11 +212,16 @@ class GraphStore:
         if src not in self._graph or dst not in self._graph:
             return []
         try:
-            paths = list(
-                nx.all_simple_paths(self._graph, source=src, target=dst, cutoff=max(0, int(max_depth)))
+            generator = nx.all_simple_paths(
+                self._graph, source=src, target=dst, cutoff=max(0, int(max_depth))
             )
         except (nx.NetworkXNoPath, nx.NodeNotFound):
             return []
+        paths: list[list[str]] = []
+        for path in generator:
+            paths.append(path)
+            if len(paths) >= MAX_TRACE_PATHS:
+                break
         paths.sort(key=lambda path: (len(path), path))
         return paths
 

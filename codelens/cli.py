@@ -17,6 +17,18 @@ from typing import Any
 from codelens.config import Config
 from codelens.models import DocUnit
 from codelens.reporting import build_report
+from codelens.security import redact
+
+
+def _require_real_providers(config: Config) -> None:
+    """Reject mock/missing keys before any command that spends real tokens."""
+
+    from codelens.workspace import assert_real_providers
+
+    try:
+        assert_real_providers(config)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 def _load_docs(path: Path) -> list[DocUnit]:
@@ -63,6 +75,7 @@ def cmd_analyze(args: argparse.Namespace, config: Config) -> None:
 
 
 def cmd_document(args: argparse.Namespace, config: Config) -> None:
+    _require_real_providers(config)
     from codelens.agent.explore import ExplorationAgent
     from codelens.llm.client import LLMClient
     from codelens.verify import Verifier
@@ -102,6 +115,7 @@ def cmd_site(args: argparse.Namespace, config: Config) -> None:
 
 
 def cmd_ask(args: argparse.Namespace, config: Config) -> None:
+    _require_real_providers(config)
     from codelens.llm.client import LLMClient
     from codelens.qa.answer import answer_question
 
@@ -130,6 +144,7 @@ def cmd_update(args: argparse.Namespace, config: Config) -> None:
 
 
 def cmd_eval(args: argparse.Namespace, config: Config) -> None:
+    _require_real_providers(config)
     from codelens.eval.run import run_evaluation
 
     run_evaluation(config, args.out, args.runs)
@@ -159,7 +174,7 @@ def cmd_local(args: argparse.Namespace, config: Config) -> None:
             progress=cli_progress,
         )
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
-        raise SystemExit(str(exc)) from exc
+        raise SystemExit(redact(str(exc))) from exc
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 
@@ -172,6 +187,14 @@ def cmd_ui(args: argparse.Namespace, config: Config) -> None:
             "Streamlit is not installed. Run: "
             ".venv\\Scripts\\pip install -r requirements.txt"
         )
+    loopback = {"127.0.0.1", "localhost", "::1"}
+    if args.address not in loopback and not args.allow_network:
+        raise SystemExit(
+            f"Refusing to expose the unauthenticated UI on {args.address}. "
+            "Use --address 127.0.0.1 or pass --allow-network explicitly."
+        )
+    if args.address not in loopback:
+        print("WARNING: the UI is network-exposed and has no authentication.")
     app = Path(__file__).resolve().parent / "ui" / "streamlit_app.py"
     command = [
         sys.executable, "-m", "streamlit", "run", str(app),
@@ -183,6 +206,7 @@ def cmd_ui(args: argparse.Namespace, config: Config) -> None:
 
 
 def cmd_reproduce(args: argparse.Namespace, config: Config) -> None:
+    _require_real_providers(config)
     from codelens.eval.fetch_repos import fetch_one, load_specs
     from codelens.eval.run import run_evaluation
     from codelens.docs.render import render_site
@@ -264,6 +288,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("ui", help="launch the local Streamlit client")
     p.add_argument("--address", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8501)
+    p.add_argument(
+        "--allow-network", action="store_true",
+        help="explicitly expose the unauthenticated UI beyond loopback",
+    )
     p.set_defaults(func=cmd_ui)
 
     p = sub.add_parser("estimate", help="estimate LLM calls before running anything")

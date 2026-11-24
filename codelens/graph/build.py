@@ -53,14 +53,29 @@ def _identifier(node: ts.Node | None, source: bytes) -> str:
     return _text(node, source).strip()
 
 
+MAX_SOURCE_FILES = 2000
+MAX_FILE_BYTES = 2 * 1024 * 1024
+
+
 def _iter_files(repo_path: Path) -> list[tuple[str, Path]]:
-    """Return ``(relative_posix_path, path)`` pairs in a stable order."""
+    """Return a bounded, stable list of ``(relative_posix_path, path)`` pairs."""
+
     files: list[tuple[str, Path]] = []
     if not repo_path.is_dir():
         return files
     for path in repo_path.rglob("*.py"):
-        rel_path = path.relative_to(repo_path)
+        if len(files) >= MAX_SOURCE_FILES:
+            break
+        try:
+            rel_path = path.relative_to(repo_path)
+        except ValueError:
+            continue
         if any(part in EXCLUDED_DIRS for part in rel_path.parts[:-1]):
+            continue
+        try:
+            if path.stat().st_size > MAX_FILE_BYTES:
+                continue
+        except OSError:
             continue
         files.append((rel_path.as_posix(), path))
     files.sort(key=lambda item: item[0])
@@ -69,17 +84,21 @@ def _iter_files(repo_path: Path) -> list[tuple[str, Path]]:
 
 def _error_nodes(node: ts.Node) -> list[ts.Node]:
     errors: list[ts.Node] = []
-    if node.type == "ERROR" or node.is_missing:
-        errors.append(node)
-    for child in node.children:
-        errors.extend(_error_nodes(child))
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.type == "ERROR" or current.is_missing:
+            errors.append(current)
+        stack.extend(reversed(current.children))
     return errors
 
 
 def _walk(node: ts.Node) -> Iterator[ts.Node]:
-    yield node
-    for child in node.named_children:
-        yield from _walk(child)
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        stack.extend(reversed(current.named_children))
 
 
 def _header(node: ts.Node, source: bytes) -> str:

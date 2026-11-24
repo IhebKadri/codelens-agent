@@ -100,6 +100,14 @@ class DiskCache:
                 pass
             raise
 
+    def delete(self, key: str) -> None:
+        """Remove one cache entry (used when it fails schema validation)."""
+
+        try:
+            self.path_for(key).unlink(missing_ok=True)
+        except OSError:
+            pass
+
     def clear(self) -> None:
         """Delete all cached JSON files (and leftover temporary files)."""
 

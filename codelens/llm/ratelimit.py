@@ -26,7 +26,8 @@ class RateLimiter:
         window: float = 60.0,
         exempt: Iterable[str] = ("mock",),
     ) -> None:
-        self.rpm = max(1, int(rpm))
+        # 60 RPM is a generous hard ceiling; higher values only cause 429s.
+        self.rpm = max(1, min(60, int(rpm)))
         self.window = float(window)
         self.min_interval = (
             float(min_interval)

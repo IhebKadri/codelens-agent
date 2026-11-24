@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from codelens.models import Citation, DocUnit, QAAnswer
+from codelens.paths import contained_path, safe_read
 
 
 def load_questions(path: Path | None = None) -> list[dict[str, Any]]:
@@ -38,9 +39,12 @@ def citation_precision(docs: list[DocUnit], repo_root: Path) -> float:
     checks: list[bool] = []
     for doc in docs:
         for cit in doc.citations:
-            path = repo_root / cit.file
-            exists = path.is_file()
-            n_lines = len(path.read_text(encoding="utf-8", errors="ignore").splitlines()) if exists else 0
+            try:
+                path = contained_path(repo_root, cit.file)
+                exists = path.is_file()
+                n_lines = len(safe_read(repo_root, cit.file).splitlines()) if exists else 0
+            except (OSError, ValueError, TypeError):
+                exists, n_lines = False, 0
             checks.append(exists and 1 <= cit.start_line <= cit.end_line <= max(n_lines, 1))
     return sum(checks) / len(checks) if checks else 0.0
 

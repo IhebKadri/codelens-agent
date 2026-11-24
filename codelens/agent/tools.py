@@ -11,7 +11,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+from codelens.paths import safe_read
+
 EXCLUDED_DIRS = {".git", ".venv", "__pycache__", "build", "dist", "docs", "tests", "test"}
+MAX_SOURCE_FILES = 2000
+MAX_SEARCH_TERM = 200
 
 
 class AgentTools:
@@ -29,16 +33,20 @@ class AgentTools:
         return hits[0] if hits else None
 
     def _source_files(self) -> list[Path]:
-        return [
+        files = [
             p for p in self.repo_path.rglob("*.py")
             if not set(p.relative_to(self.repo_path).parts[:-1]) & EXCLUDED_DIRS
         ]
+        return sorted(files)[:MAX_SOURCE_FILES]
 
     def _read_file_lines(self, file: str, start: int = 1, count: int = 40) -> str:
-        path = self.repo_path / file
-        if not path.is_file():
-            return f"File not found: {file}"
-        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        try:
+            text = safe_read(self.repo_path, file, require_py=True)
+        except (OSError, ValueError):
+            return f"File not available inside repository: {file}"
+        lines = text.splitlines()
+        start = max(1, min(int(start), len(lines) or 1))
+        count = max(1, min(int(count), 80))
         end = min(len(lines), start + count - 1)
         return "\n".join(f"{i + 1:4d}: {lines[i]}" for i in range(start - 1, end))
 
@@ -98,10 +106,15 @@ class AgentTools:
         return "\n".join(" -> ".join(path) for path in paths[:3]) if paths else "No call path found"
 
     def _search_files(self, argument: str) -> str:
-        term = argument.strip().lower()
+        term = argument.strip().lower()[:MAX_SEARCH_TERM]
+        if not term:
+            return "Usage: search_files <term>"
         matches: list[str] = []
         for path in self._source_files():
-            text = path.read_text(encoding="utf-8", errors="ignore")
+            try:
+                text = safe_read(self.repo_path, path.relative_to(self.repo_path))
+            except (OSError, ValueError):
+                continue
             if term in text.lower():
                 rel = path.relative_to(self.repo_path).as_posix()
                 matches.append(f"{rel}: {term!r} found")

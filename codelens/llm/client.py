@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import threading
 import time
 from typing import Any
 
@@ -21,11 +22,20 @@ from codelens.llm.providers import (
 )
 from codelens.llm.ratelimit import RateLimiter
 from codelens.llm.stats import LOGGER
+from codelens.security import redact
+
+_MISS = object()
+_CALL_LOCK = threading.Lock()
+_CALLS_USED = 0
 
 REPAIR_SUFFIX = (
     "\n\nThe previous response was invalid JSON for the schema. Error: {error}. "
     "Return corrected JSON only."
 )
+
+
+class BudgetExceeded(RuntimeError):
+    """Raised before a call that would exceed the process-wide call ceiling."""
 
 
 def _strip_fences(text: str) -> str:
@@ -56,13 +66,50 @@ class LLMClient:
         return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
 
     @staticmethod
+    def _validate_instance(instance: Any, schema: dict[str, Any] | None) -> Any:
+        if schema is None:
+            return instance
+        jsonschema.validate(instance=instance, schema=schema)
+        return instance
+
+    @staticmethod
     def _validate(text: str, schema: dict[str, Any] | None) -> Any:
         if schema is None:
             # No wire format requested: return the provider text verbatim.
             return text
         data = json.loads(_strip_fences(text))
-        jsonschema.validate(instance=data, schema=schema)
-        return data
+        return LLMClient._validate_instance(data, schema)
+
+    def _valid_cache_entry(self, cached: Any, schema: dict[str, Any] | None) -> Any:
+        try:
+            return self._validate_instance(cached, schema)
+        except (ValidationError, ValueError, TypeError):
+            return _MISS
+
+    def _reserve_call(self) -> None:
+        """Count one real attempt against the process-wide cost ceiling."""
+
+        global _CALLS_USED
+        limit = max(1, int(getattr(self.config, "max_total_calls", 1000)))
+        with _CALL_LOCK:
+            if _CALLS_USED >= limit:
+                raise BudgetExceeded(
+                    f"LLM call budget exhausted: {_CALLS_USED}/{limit}"
+                )
+            _CALLS_USED += 1
+
+    @classmethod
+    def reset_call_counter(cls) -> None:
+        """Reset the shared counter (used by isolated tests)."""
+
+        global _CALLS_USED
+        with _CALL_LOCK:
+            _CALLS_USED = 0
+
+    @classmethod
+    def calls_used(cls) -> int:
+        with _CALL_LOCK:
+            return _CALLS_USED
 
     def _log(
         self,
@@ -132,13 +179,18 @@ class LLMClient:
             return (time.perf_counter() - started) * 1000.0
 
         # Fast path: the first provider's key is the canonical request key.
+        # Cached values are validated exactly like fresh responses so a poisoned
+        # cache file can never bypass the output schema.
         cached = self.cache.get(primary_key)
         if cached is not None:
-            self._log(
-                stage_name, primary[0], primary[1], prompt_hash,
-                True, 0, True, elapsed_ms(),
-            )
-            return cached
+            value = self._valid_cache_entry(cached, schema)
+            if value is not _MISS:
+                self._log(
+                    stage_name, primary[0], primary[1], prompt_hash,
+                    True, 0, True, elapsed_ms(),
+                )
+                return value
+            self.cache.delete(primary_key)
 
         failures: list[str] = []
         total_attempts = 0
@@ -159,11 +211,14 @@ class LLMClient:
                 # A previous failover or retry round may have filled this key.
                 cached = self.cache.get(key)
                 if cached is not None:
-                    self._log(
-                        stage_name, provider_name, model, prompt_hash,
-                        True, 0, True, elapsed_ms(),
-                    )
-                    return cached
+                    value = self._valid_cache_entry(cached, schema)
+                    if value is not _MISS:
+                        self._log(
+                            stage_name, provider_name, model, prompt_hash,
+                            True, 0, True, elapsed_ms(),
+                        )
+                        return value
+                    self.cache.delete(key)
 
                 if not provider.has_key():
                     failures.append(f"{provider_name}/{model}: no API key")
@@ -179,6 +234,7 @@ class LLMClient:
                 attempts = 0
                 for index in range(max_attempts):
                     self.rate_limiter.wait(provider_name)
+                    self._reserve_call()
                     attempts += 1
                     try:
                         raw = provider.generate(
@@ -195,6 +251,7 @@ class LLMClient:
                             # Exactly one schema-repair attempt per bad response.
                             repair_prompt = prompt + REPAIR_SUFFIX.format(error=exc)
                             self.rate_limiter.wait(provider_name)
+                            self._reserve_call()
                             attempts += 1
                             repaired = provider.generate(
                                 repair_prompt,
@@ -230,7 +287,7 @@ class LLMClient:
                             + (f" (HTTP {exc.status_code})" if exc.status_code else "")
                         )
                         if index + 1 < max_attempts:
-                            time.sleep(0.5 * (2**index) + random.uniform(0.0, 0.1))
+                            time.sleep(0.5 * (2 ** min(index, 4)) + random.uniform(0.0, 0.1))
                         continue
                     except Exception as exc:  # invalid repair, malformed response, ...
                         failures.append(
@@ -274,7 +331,7 @@ class LLMClient:
             elapsed_ms(),
             error="all providers failed",
         )
-        raise RuntimeError("All LLM providers failed: " + "; ".join(failures))
+        raise RuntimeError("All LLM providers failed: " + redact("; ".join(failures)))
 
     def stats(self) -> dict[str, dict[str, int]]:
         """Aggregated counters from the global call logger."""

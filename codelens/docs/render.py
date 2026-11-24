@@ -16,6 +16,7 @@ from typing import Any, Iterable
 from urllib.parse import quote
 
 from codelens.models import Citation, DocUnit
+from codelens.paths import safe_read
 
 _SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _RESERVED_NAMES = {
@@ -118,9 +119,7 @@ def _snippet(citation: Citation, store: Any) -> list[str]:
     if root is None or not citation.file:
         return []
     try:
-        source = (Path(root) / str(citation.file)).read_text(
-            encoding="utf-8", errors="replace"
-        ).splitlines()
+        source = safe_read(root, str(citation.file)).splitlines()
     except (OSError, ValueError, TypeError):
         return []
     start = max(int(citation.start_line or 1) - 1, 0)

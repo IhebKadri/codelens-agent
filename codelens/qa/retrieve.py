@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from codelens.models import Citation, DocUnit
+from codelens.paths import safe_read
 
 _TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 _K1 = 1.5
@@ -76,9 +77,7 @@ def _snippet(citation: Citation, store: Any) -> list[str]:
     if root is None or not citation.file:
         return []
     try:
-        source = (Path(root) / str(citation.file)).read_text(
-            encoding="utf-8", errors="replace"
-        ).splitlines()
+        source = safe_read(root, str(citation.file)).splitlines()
     except (OSError, ValueError, TypeError):
         return []
     start = max(int(citation.start_line or 1) - 1, 0)

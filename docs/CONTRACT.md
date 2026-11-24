@@ -15,9 +15,13 @@ signatures without updating this file and every caller.
   fallback.
 * `CODELENS_CACHE_DIR` (default `.codelens/cache`),
   `CODELENS_RUNS_DIR` (default `runs`), `CODELENS_DATA_DIR` (default `data`),
-  `CODELENS_MAX_RETRIES` (default 3), `CODELENS_RPM` (default 10),
-  `CODELENS_TIMEOUT` (default 45 s), `CODELENS_MAX_FUNCTIONS` (16),
-  `CODELENS_MAX_MODULES` (10), `CODELENS_MAX_SUBSYSTEMS` (3), `CODELENS_SEED` (13).
+  `CODELENS_MAX_RETRIES` (clamped to 1–5, default 3), `CODELENS_RPM` (clamped
+  to 1–60, default 10), `CODELENS_MAX_TOTAL_CALLS` (default 1000),
+  `CODELENS_TIMEOUT` (clamped to 5–120 s, default 45),
+  `CODELENS_MAX_FUNCTIONS` (16), `CODELENS_MAX_MODULES` (10),
+  `CODELENS_MAX_SUBSYSTEMS` (3), `CODELENS_SEED` (13). Numeric values are
+  clamped at load time so a malformed `.env` cannot create a cost or resource
+  incident.
 
 ## LLM (`codelens/llm/`)
 

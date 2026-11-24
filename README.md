@@ -140,10 +140,35 @@ tabs:
 - **Ask / answers** — query this run and see citations without leaving the page
 - **Files** — inspect call counts and download every generated artifact
 
-The **Browse** tab opens any earlier run with the same inline views. API keys
-can be entered in the sidebar for the current session or loaded from `.env`.
+The **Browse** tab opens any earlier run with documentation and QA views; its
+graph HTML is download-only because it was not generated in the current browser
+session. API keys can be entered in the sidebar and are applied only while a
+call is running, then removed from the process environment.
 
 Both `local` and `ui` require real provider keys and reject `mock/mock-v1`.
+
+## Security and cost controls
+
+The platform treats repository content and cached artifacts as untrusted:
+
+* every LLM- or artifact-supplied path is resolved inside the repository root
+  before it is read; `../`, absolute paths and non-Python file reads are refused
+* source reads are capped at 2 MB and graph builds at 2,000 files / 2 MB per file
+* cached LLM responses are schema-validated again on every hit; poisoned entries
+  are deleted instead of being trusted
+* a process-wide `CODELENS_MAX_TOTAL_CALLS` ceiling (default 1000) stops retry or
+  runaway cost; `CODELENS_MAX_RETRIES` is clamped to 1–5 and `CODELENS_RPM` to
+  1–60
+* API keys are redacted from logs and error messages, and `.env` parsing only
+  publishes known CodeLens/provider keys to the environment
+* `local`, `ui`, `document`, `ask`, `eval` and `reproduce` all reject mock
+  configuration; the offline mock provider is only reachable from tests
+* the UI binds to `127.0.0.1` by default and refuses network exposure unless
+  `--allow-network` is passed explicitly; only graphs generated in the current
+  session are embedded as live HTML
+
+The frozen evaluation protocol (`protocol.yaml`, `questions.json`, schemas and
+scoring rules) was not changed by these controls.
 
 ## Evaluation protocol (frozen on day one)
 

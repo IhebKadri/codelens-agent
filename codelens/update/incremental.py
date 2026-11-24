@@ -18,7 +18,13 @@ from codelens.verify import Verifier
 
 
 def git(repo: Path, *args: str) -> str:
-    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True, text=True, check=False, timeout=30,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
     if proc.returncode != 0:
         return ""
     return proc.stdout.strip()
@@ -66,9 +72,13 @@ def apply_update(
     from codelens.graph.store import GraphStore
 
     run = Path(run_dir)
+    repo = Path(repo_path).resolve()
     graph_path = run / "graph.json"
     docs_path = run / "docs.json"
     store = GraphStore.load(graph_path)
+    # The snapshot may come from a different machine; the explicit --repo path
+    # is authoritative for every source read in this update.
+    store.repo_path = repo
     docs = _load_docs(docs_path) if docs_path.is_file() else []
 
     changed = detect_changes(repo_path, since=since)

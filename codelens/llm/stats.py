@@ -13,6 +13,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from codelens.security import redact
+
 FIELDS = ("calls", "cache_hits", "api_calls", "errors", "attempts")
 
 
@@ -98,7 +100,7 @@ class CallLogger:
             "attempts": int(attempts),
             "ok": bool(ok),
             "latency_ms": round(float(latency_ms), 3),
-            "error": str(error),
+            "error": redact(str(error))[:500],
         }
         with self._lock:
             self._path.parent.mkdir(parents=True, exist_ok=True)

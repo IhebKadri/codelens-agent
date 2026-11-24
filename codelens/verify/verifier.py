@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from codelens.agent.prompts import verify_prompt
 from codelens.models import Citation, DocUnit
+from codelens.paths import safe_read
 from codelens.schemas import SCHEMAS
 
 
@@ -30,12 +31,13 @@ class Verifier:
                 return self.store.read_symbol(citation.symbol, max_lines=max_lines)
             except Exception:
                 pass
-        path = self.repo_path / citation.file
-        if not path.is_file():
+        try:
+            text = safe_read(self.repo_path, citation.file)
+        except (OSError, ValueError):
             return ""
-        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
-        start = max(citation.start_line - 1, 0)
-        end = min(len(lines), max(citation.end_line, start + 1))
+        lines = text.splitlines()
+        start = max(int(citation.start_line or 1) - 1, 0)
+        end = min(len(lines), max(int(citation.end_line or 1), start + 1))
         return "\n".join(
             f"{i + 1:4d}: {lines[i]}" for i in range(start, end)
         )[:2500]

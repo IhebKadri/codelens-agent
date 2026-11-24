@@ -21,7 +21,7 @@ flowchart TD
     C -->|docs par fonction → module →<br/>sous-système → architecture| D[3. Vérificateur<br/>une affirmation = une citation<br/>code → confirmé / réécrit / rejeté]
     D --> E[4. Mises à jour incrémentales<br/>git diff + dépendants]
     E --> F[Site MkDocs · graphe Pyvis · QA]
-    C -.->|LLM unique + cache + failover| G[Gemini / Groq / mock]
+    C -.->|LLM unique + cache + failover| G[Gemini / Groq]
     D -.-> G
     F -.-> G
 ```
@@ -67,6 +67,6 @@ Les dépôts sont petits (moins de 50 fichiers) et les modèles gratuits plus fa
 
 ## 9. Reproduction
 
-`python -m venv .venv && .venv\Scripts\pip install -r requirements.txt` puis `python -m codelens.cli reproduce`. Une seule ligne (`CODELENS_LLM=...`) change de fournisseur ; sans clé, la même commande utilise le mode `mock` hors ligne.
+`python -m venv .venv && .venv\Scripts\pip install -r requirements.txt` puis `python -m codelens.cli reproduce`. Une seule ligne (`CODELENS_LLM=...`) change de fournisseur. Les clés réelles sont requises : sans clé, la commande échoue au lieu de produire des résultats `mock`.
 
 *Rapport généré automatiquement à partir de `results/summary.json` — 4 pages.*

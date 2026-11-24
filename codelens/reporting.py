@@ -14,7 +14,7 @@ flowchart TD
     C -->|docs par fonction → module →<br/>sous-système → architecture| D[3. Vérificateur<br/>une affirmation = une citation<br/>code → confirmé / réécrit / rejeté]
     D --> E[4. Mises à jour incrémentales<br/>git diff + dépendants]
     E --> F[Site MkDocs · graphe Pyvis · QA]
-    C -.->|LLM unique + cache + failover| G[Gemini / Groq / mock]
+    C -.->|LLM unique + cache + failover| G[Gemini / Groq]
     D -.-> G
     F -.-> G
 ```
@@ -183,7 +183,8 @@ def build_markdown(results_dir: str | Path, report_dir: str | Path) -> Path:
     add("")
     add("`python -m venv .venv && .venv\\Scripts\\pip install -r requirements.txt` puis "
         "`python -m codelens.cli reproduce`. Une seule ligne (`CODELENS_LLM=...`) change "
-        "de fournisseur ; sans clé, la même commande utilise le mode `mock` hors ligne.")
+        "de fournisseur. Les clés réelles sont requises : sans clé, la commande échoue "
+        "au lieu de produire des résultats `mock`.")
     add("")
     add("*Rapport généré automatiquement à partir de `results/summary.json` — 4 pages.*")
 
@@ -242,7 +243,7 @@ def build_pdf(markdown: str, report_dir: str | Path) -> Path | None:
         "Diagramme : depot -> analyse tree-sitter/NetworkX -> agent (lire, references, "
         "appelants, appels, chemin) -> documentation fonction/module/sous-systeme/architecture "
         "-> verificateur (confirmer/reecrire/rejeter) -> mises a jour git diff -> "
-        "MkDocs/Pyvis/QA. Routeur LLM unique : Gemini/Groq/mock avec cache, backoff et limiteur."
+        "MkDocs/Pyvis/QA. Routeur LLM unique : Gemini/Groq avec cache, backoff et limiteur."
     )
 
     def build_group(indices: list[int], compact: bool, trim: float) -> list[Any]:

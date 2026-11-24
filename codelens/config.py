@@ -2,7 +2,7 @@
 
 The whole LLM failover chain is expressed by one environment line, for example::
 
-    CODELENS_LLM=gemini/gemini-2.2-flash-lite,groq/llama-3.3-70b-versatile,mock/mock-v1
+    CODELENS_LLM=gemini/gemini-2.2-flash-lite,groq/llama-3.3-70b-versatile
 
 The order of the entries is the failover order used by
 :class:`codelens.llm.client.LLMClient`.  An optional ``.env`` file in the current
@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-DEFAULT_LLM = "mock/mock-v1"
+DEFAULT_LLM = "gemini/gemini-2.2-flash-lite,groq/llama-3.3-70b-versatile"
 
 # Environment variable names read by from_env(), with their documented defaults.
 _INTEGRAL: dict[str, int] = {

@@ -8,9 +8,11 @@ signatures without updating this file and every caller.
 
 `Config.from_env()` reads, among others:
 
-* `CODELENS_LLM` — **one line** controlling providers and models, e.g.
-  `gemini/gemini-2.2-flash-lite,groq/llama-3.3-70b-versatile,mock/mock-v1`.
-  Entry order is the failover order. `mock` is deterministic and offline.
+* `CODELENS_LLM` — **one line** controlling providers and models, default
+  `gemini/gemini-2.2-flash-lite,groq/llama-3.3-70b-versatile`.
+  Entry order is the failover order. `mock/mock-v1` is deterministic and
+  offline, but must be requested explicitly for tests; it is not a default
+  fallback.
 * `CODELENS_CACHE_DIR` (default `.codelens/cache`),
   `CODELENS_RUNS_DIR` (default `runs`), `CODELENS_DATA_DIR` (default `data`),
   `CODELENS_MAX_RETRIES` (default 3), `CODELENS_RPM` (default 25),

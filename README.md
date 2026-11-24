@@ -35,20 +35,22 @@ system, naive baseline and three ablations), builds the MkDocs site and Pyvis
 graph, and regenerates the four-page French report in `report/report.pdf` and
 `report/report.md`. Everything is written under `results/`.
 
-With no API keys configured the command automatically uses the deterministic
-offline `mock` provider: it validates the full pipeline and the call budget but
-**does not measure the quality of real free-tier models**. For real results:
+Real providers are the default. With no API keys configured the command fails
+with a clear `All LLM providers failed` error instead of silently producing
+static mock output. Configure keys before reproducing real results:
 
 ```powershell
-$env:CODELENS_LLM = "gemini/gemini-2.2-flash-lite,groq/llama-3.3-70b-versatile,mock/mock-v1"
-$env:GEMINI_API_KEY = "..."
-$env:GROQ_API_KEY = "..."
+Copy-Item .env.example .env
+notepad .env
+# Fill GEMINI_API_KEY and/or GROQ_API_KEY, then:
 python -m codelens.cli reproduce
 ```
 
 `CODELENS_LLM` is the single configuration line: it sets the provider, the
 model, and the failover order. A provider is skipped when its key is missing or
-it is rate-limited. The same line can select `mock/mock-v1` for offline tests.
+it is rate-limited. The offline `mock/mock-v1` provider exists only for the
+test suite and must be selected explicitly; it is never part of the default
+chain.
 
 ## Before building: call budget
 

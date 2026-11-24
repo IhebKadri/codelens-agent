@@ -1,8 +1,8 @@
-"""Optional Streamlit UI for browsing a saved CodeLens run.
+"""Streamlit client for running and browsing CodeLens workspaces.
 
-Streamlit is an optional dependency: importing this module never fails, and
-:func:`main` prints a short instruction when Streamlit is unavailable.
-Provider-specific imports are deferred until a question is actually answered.
+The client runs the same real-provider pipeline as the CLI. It never falls back
+to mock data: API keys must come from ``.env`` or be typed into the sidebar for
+the current browser session.
 """
 
 from __future__ import annotations
@@ -17,10 +17,12 @@ try:  # pragma: no cover - depends on the local environment
 except ImportError:  # pragma: no cover
     st = None  # type: ignore[assignment]
 
+from codelens.config import Config
 from codelens.models import Citation, DocUnit
 from codelens.qa.answer import answer_question
 
 _GITHUB_BLOB = "https://github.com/local/blob/main"
+_DEFAULT_CHAIN = "gemini/gemini-3.5-flash-lite,groq/openai/gpt-oss-120b"
 
 
 class _FileOnlyStore:
@@ -33,48 +35,58 @@ class _FileOnlyStore:
         return ""
 
 
-class _MockLLM:
-    """Deterministic stand-in that echoes the top retrieved chunk."""
-
-    def generate(
-        self, prompt: str, schema: dict[str, Any] | None = None,
-        stage: str | None = None, tag: str | None = None,
-    ) -> dict[str, Any]:
-        context = _prompt_context(prompt)
-        chunks = context.get("chunks") or []
-        if not chunks:
-            return {"answer": "Not available.", "citations": []}
-        chunk = chunks[0] if isinstance(chunks[0], dict) else {}
-        text = str(chunk.get("text", "")).strip()
-        body = "\n".join(text.splitlines()[1:]).strip()
-        answer = " ".join(body.split())[:500] or "Not available."
-        citations = [c for c in (chunk.get("citations") or []) if isinstance(c, dict)]
-        return {"answer": answer, "citations": citations}
-
-
-def _prompt_context(prompt: str) -> dict[str, Any]:
-    start = prompt.find("CONTEXT (JSON):")
-    end = prompt.find("OUTPUT SCHEMA:")
-    if start < 0 or end <= start:
-        return {}
+def _read_json(path: Path) -> Any:
     try:
-        data = json.loads(prompt[start + len("CONTEXT (JSON):"):end].strip())
-    except (TypeError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _chain_from_config(config: Config) -> str:
+    return ",".join(f"{name}/{model}" for name, model in config.llm)
+
+
+def _sidebar_config() -> tuple[Config, bool]:
+    """Read LLM settings from the sidebar and apply them to this session."""
+
+    st.sidebar.title("LLM settings")
+    base = Config.from_env()  # loads .env into os.environ via setdefault
+    default_chain = _chain_from_config(base) or _DEFAULT_CHAIN
+
+    chain = st.sidebar.text_input(
+        "CODELENS_LLM",
+        value=default_chain,
+        help="One line: provider/model,provider/model. No mock fallback.",
+    )
+    gemini_key = st.sidebar.text_input(
+        "GEMINI_API_KEY", value="", type="password",
+        placeholder="leave blank to use .env",
+    )
+    groq_key = st.sidebar.text_input(
+        "GROQ_API_KEY", value="", type="password",
+        placeholder="leave blank to use .env",
+    )
+    st.sidebar.caption("Keys are used for this session only; .env is not modified.")
+
+    if "mock/" in chain.lower():
+        raise ValueError("mock is disabled in the GUI. Use a real Gemini/Groq provider.")
+
+    os.environ["CODELENS_LLM"] = chain
+    if gemini_key:
+        os.environ["GEMINI_API_KEY"] = gemini_key
+    if groq_key:
+        os.environ["GROQ_API_KEY"] = groq_key
+
+    from codelens.workspace import provider_ready
+
+    config = Config.from_env()
+    return config, provider_ready(config)
 
 
 def _run_dirs(root: Path) -> list[Path]:
     if not root.is_dir():
         return []
     return sorted((path for path in root.iterdir() if path.is_dir()), key=lambda p: p.name)
-
-
-def _read_json(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
 
 
 def _load_docs(run_dir: Path | None) -> list[DocUnit]:
@@ -97,26 +109,21 @@ def _load_docs(run_dir: Path | None) -> list[DocUnit]:
 def _load_metrics(run_dir: Path | None) -> dict[str, Any]:
     if run_dir is None:
         return {}
-    for name in ("metrics.json", "summary.json", "graph.json", "docs.json"):
+    for name in ("metrics.json", "summary.json"):
         data = _read_json(run_dir / name)
-        if not isinstance(data, dict):
-            continue
-        if name in ("metrics.json", "summary.json"):
+        if isinstance(data, dict):
             return data
-        metrics = data.get("metrics")
-        if isinstance(metrics, dict):
-            return metrics
     return {}
 
 
 def _repo_path(run_dir: Path, metrics: dict[str, Any]) -> Path:
-    configured = os.environ.get("CODELENS_REPO_PATH") or metrics.get("repo_path")
+    configured = metrics.get("repo_path") or os.environ.get("CODELENS_REPO_PATH")
     if configured:
         candidate = Path(str(configured))
         if candidate.is_absolute():
             return candidate
-        root = Path.cwd() / candidate
-        return root if root.exists() else candidate
+        relative = Path.cwd() / candidate
+        return relative if relative.exists() else candidate
     for candidate in (run_dir / "repo", Path("data/repos") / str(metrics.get("repo", ""))):
         if candidate.exists():
             return candidate
@@ -135,22 +142,6 @@ def _load_store(run_dir: Path, metrics: dict[str, Any]) -> Any:
     return _FileOnlyStore(_repo_path(run_dir, metrics))
 
 
-def _make_llm() -> tuple[Any, bool]:
-    """Return (llm, using_mock); use the offline mock without provider keys."""
-    keys = [value for name, value in os.environ.items()
-            if name.endswith("_API_KEY") and value.strip()]
-    spec = os.environ.get("CODELENS_LLM", "").strip().lower()
-    if keys and spec and not spec.startswith("mock/"):
-        try:
-            from codelens.config import Config
-            from codelens.llm.client import LLMClient
-
-            return LLMClient(Config.from_env(), stage="qa"), False
-        except Exception:
-            pass
-    return _MockLLM(), True
-
-
 def _citation_markdown(citation: Citation) -> str:
     file_name = str(citation.file or "unknown")
     start = max(int(citation.start_line or 1), 1)
@@ -160,35 +151,117 @@ def _citation_markdown(citation: Citation) -> str:
     return f"[{label}]({url})"
 
 
-def main() -> None:
-    """Run the Streamlit application (or print guidance if unavailable)."""
-    if st is None:
-        print("Streamlit is not installed. Install it with: pip install streamlit")
-        return
+def _show_result(result: dict[str, Any]) -> None:
+    st.subheader("Outputs")
+    st.json({
+        "repository": result["repo"],
+        "output": result["out"],
+        "documentation units": result["doc_units"],
+        "graph nodes": result["graph_nodes"],
+        "graph edges": result["graph_edges"],
+        "calls": result["calls"],
+    })
 
-    st.set_page_config(page_title="CodeLens", layout="wide")
-    st.title("CodeLens")
-    runs_root = Path(os.environ.get("CODELENS_RUNS_DIR", "runs"))
-    runs = _run_dirs(runs_root)
+    paths = result["paths"]
+    labels = (
+        ("Documentation home", "site_index"),
+        ("MkDocs site config", "site"),
+        ("Interactive graph", "graph_html"),
+        ("Graph snapshot", "graph"),
+        ("Documentation JSON", "docs"),
+        ("Metrics / call log summary", "metrics"),
+    )
+    for label, key in labels:
+        value = paths.get(key)
+        if value and Path(value).exists():
+            uri = Path(value).resolve().as_uri()
+            st.markdown(f"- [{label}]({uri})")
+
+    docs_path = Path(paths["docs"])
+    if docs_path.is_file():
+        st.download_button(
+            "Download docs.json", data=docs_path.read_bytes(), file_name="docs.json"
+        )
+
+    if result.get("answer"):
+        st.subheader("Answer")
+        st.write(result["answer"].get("answer", ""))
+        citations = result["answer"].get("citations") or []
+        if citations:
+            markdown = ", ".join(
+                _citation_markdown(Citation.from_dict(item)) for item in citations
+            )
+            st.write("Citations: " + markdown)
+
+
+def _render_run_tab(config: Config, keys_ready: bool) -> None:
+    st.subheader("Run CodeLens on a local repository")
+    repo_path = st.text_input(
+        "Local Python repository",
+        value=os.environ.get("CODELENS_REPO_PATH", "data/repos/itsdangerous"),
+    )
+    out_path = st.text_input("Output working directory", value="workspace")
+    question = st.text_input("Optional question", placeholder="e.g. What does Signer.unsign do?")
+
+    col1, col2, col3 = st.columns(3)
+    use_graph = col1.checkbox("Use graph", value=True)
+    use_exploration = col2.checkbox("Exploration agent", value=True)
+    use_verifier = col3.checkbox("Claim verifier", value=True)
+
+    if not keys_ready:
+        st.error(
+            "No real API key is configured. Add GEMINI_API_KEY or GROQ_API_KEY "
+            "to .env or the sidebar. Mock output is disabled."
+        )
+
+    if st.button("Run CodeLens", type="primary"):
+        if not keys_ready:
+            return
+        repo = Path(repo_path).expanduser()
+        if not repo.is_dir():
+            st.error(f"Repository directory does not exist: {repo}")
+            return
+
+        from codelens.workspace import run_workspace
+
+        with st.spinner("Building graph, documenting, verifying and rendering outputs..."):
+            result = run_workspace(
+                repo,
+                Path(out_path).expanduser(),
+                config,
+                use_graph=use_graph,
+                use_exploration=use_exploration,
+                use_verifier=use_verifier,
+                question=question or None,
+            )
+        st.success("CodeLens finished.")
+        _show_result(result)
+
+
+def _render_browse_tab(config: Config, keys_ready: bool) -> None:
+    st.subheader("Browse an existing run")
+    root = st.text_input("Run root", value="workspace")
+    runs = _run_dirs(Path(root).expanduser())
     if not runs:
-        st.info(f"No run directories found under {runs_root}.")
+        st.info(f"No run directories found under {root}.")
         return
 
-    selected = st.sidebar.selectbox("Run directory", [str(path) for path in runs])
+    selected = st.selectbox("Run directory", [str(path) for path in runs])
     run_dir = Path(selected)
     docs = _load_docs(run_dir)
     metrics = _load_metrics(run_dir)
-
     if metrics:
-        st.subheader("Metrics")
         st.json(metrics)
     st.caption(f"Loaded {len(docs)} documentation unit(s) from {run_dir}.")
 
-    question = st.text_input("Question")
+    question = st.text_input("Question about this run")
     if st.button("Answer") and question.strip():
-        llm, using_mock = _make_llm()
-        if using_mock:
-            st.caption("No API keys found; answering with the offline mock LLM.")
+        if not keys_ready:
+            st.error("A real API key is required for QA. Mock answering is disabled.")
+            return
+        from codelens.llm.client import LLMClient
+
+        llm = LLMClient(config, stage="qa")
         with st.spinner("Retrieving documentation and answering..."):
             answer = answer_question(
                 llm, docs, _load_store(run_dir, metrics),
@@ -206,15 +279,36 @@ def main() -> None:
             st.markdown(f"**{doc.name}** (`{doc.id}`)")
             st.write(doc.summary or "No summary available.")
 
-    st.subheader("Graph")
-    graph_html = run_dir / "graph.html"
+    graph_html = run_dir / "site" / "graph.html"
+    if not graph_html.is_file():
+        graph_html = run_dir / "graph.html"
     if graph_html.is_file():
         st.markdown(f"[Open graph visualization]({graph_html.resolve().as_uri()})")
-        st.download_button(
-            "Download graph.html", data=graph_html.read_bytes(), file_name="graph.html",
-        )
     else:
-        st.caption(f"No graph.html in {run_dir}.")
+        st.caption(f"No graph.html found under {run_dir}.")
+
+
+def main() -> None:
+    """Run the Streamlit application (or print guidance if unavailable)."""
+
+    if st is None:
+        print("Streamlit is not installed. Install it with: pip install -r requirements.txt")
+        return
+
+    st.set_page_config(page_title="CodeLens", layout="wide")
+    st.title("CodeLens — local repository workspace")
+
+    try:
+        config, keys_ready = _sidebar_config()
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+
+    tab_run, tab_browse = st.tabs(["Run", "Browse"])
+    with tab_run:
+        _render_run_tab(config, keys_ready)
+    with tab_browse:
+        _render_browse_tab(config, keys_ready)
 
 
 if __name__ == "__main__":

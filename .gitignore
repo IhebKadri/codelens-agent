@@ -9,6 +9,8 @@ __pycache__/
 runs/
 results/
 site/
+workspace/
+workspace_*/
 data/repos/
 data/graph_cache/
 *.egg-info/

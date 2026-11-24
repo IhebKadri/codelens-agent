@@ -9,7 +9,7 @@ signatures without updating this file and every caller.
 `Config.from_env()` reads, among others:
 
 * `CODELENS_LLM` — **one line** controlling providers and models, default
-  `gemini/gemini-2.2-flash-lite,groq/llama-3.3-70b-versatile`.
+  `gemini/gemini-3.5-flash-lite,groq/openai/gpt-oss-120b`.
   Entry order is the failover order. `mock/mock-v1` is deterministic and
   offline, but must be requested explicitly for tests; it is not a default
   fallback.
@@ -75,3 +75,16 @@ repo-relative `file` and inclusive 1-based `start_line`/`end_line`.
 `render_site(docs, store, out_dir)` writes Markdown pages and `mkdocs.yml`.
 `render_graph(store, out_html)` writes a pyvis page.
 `answer_question(llm, docs, store, question, qid)` returns a `QAAnswer`.
+
+## Local workspace (`codelens/workspace.py`)
+
+```python
+result = run_workspace(repo, out, config, question=..., allow_mock=False)
+```
+
+It produces `graph.json`, `docs.json`, `metrics.json`, optional `answer.json`
+and `site/` under `out`, and returns their paths. `assert_real_providers()`
+rejects mock configurations and missing keys unless `allow_mock=True` is passed
+explicitly by tests. The Streamlit client (`codelens/ui/streamlit_app.py`) and
+`python -m codelens.cli local` both call this function; `codelens.cli ui` starts
+the browser client.

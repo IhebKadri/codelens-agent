@@ -135,6 +135,45 @@ def cmd_eval(args: argparse.Namespace, config: Config) -> None:
     run_evaluation(config, args.out, args.runs)
 
 
+def cmd_local(args: argparse.Namespace, config: Config) -> None:
+    from codelens.workspace import run_workspace
+
+    question = " ".join(args.question) if args.question else None
+    try:
+        result = run_workspace(
+            Path(args.repo),
+            Path(args.out),
+            config,
+            use_graph=not args.no_graph,
+            use_exploration=not args.no_exploration,
+            use_verifier=not args.no_verifier,
+            config_name=args.config_name,
+            question=question,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise SystemExit(str(exc)) from exc
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+def cmd_ui(args: argparse.Namespace, config: Config) -> None:
+    import importlib.util
+    import subprocess
+
+    if importlib.util.find_spec("streamlit") is None:
+        raise SystemExit(
+            "Streamlit is not installed. Run: "
+            ".venv\\Scripts\\pip install -r requirements.txt"
+        )
+    app = Path(__file__).resolve().parent / "ui" / "streamlit_app.py"
+    command = [
+        sys.executable, "-m", "streamlit", "run", str(app),
+        "--server.address", args.address,
+        "--server.port", str(args.port),
+    ]
+    print("Starting CodeLens UI at http://" + args.address + ":" + str(args.port))
+    raise SystemExit(subprocess.run(command, check=False).returncode)
+
+
 def cmd_reproduce(args: argparse.Namespace, config: Config) -> None:
     from codelens.eval.fetch_repos import fetch_one, load_specs
     from codelens.eval.run import run_evaluation
@@ -197,6 +236,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default="results")
     p.add_argument("--runs", nargs="*", default=None)
     p.set_defaults(func=cmd_eval)
+
+    p = sub.add_parser(
+        "local", help="run the full pipeline on one local Python repo into one output dir"
+    )
+    p.add_argument("--repo", required=True)
+    p.add_argument("--out", default="workspace")
+    p.add_argument("--question", nargs="*", default=None)
+    p.add_argument("--config-name", default="full")
+    p.add_argument("--no-graph", action="store_true")
+    p.add_argument("--no-exploration", action="store_true")
+    p.add_argument("--no-verifier", action="store_true")
+    p.set_defaults(func=cmd_local)
+
+    p = sub.add_parser("ui", help="launch the local Streamlit client")
+    p.add_argument("--address", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8501)
+    p.set_defaults(func=cmd_ui)
 
     p = sub.add_parser("estimate", help="estimate LLM calls before running anything")
     p.set_defaults(func=lambda a, c: _run_script("scripts/estimate_calls.py"))

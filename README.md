@@ -90,8 +90,31 @@ python -m codelens.cli eval     --out results --runs full no_graph
 python -m pytest -q
 ```
 
-The Streamlit UI (optional) is started with
-`streamlit run codelens/ui/streamlit_app.py -- --run results/full`.
+## Local workspace and GUI
+
+Run the whole pipeline on any local Python repository into one output directory:
+
+```bash
+python -m codelens.cli local --repo path/to/repo --out workspace \
+    --question "What does Signer.unsign do?"
+```
+
+This writes `workspace/graph.json`, `workspace/docs.json`,
+`workspace/metrics.json`, `workspace/answer.json` (when a question is supplied),
+and `workspace/site/` with the MkDocs source and `graph.html`.
+
+For a browser client:
+
+```bash
+python -m codelens.cli ui
+```
+
+Then open `http://127.0.0.1:8501`. The GUI lets you type a repository path and
+an output directory, choose pipeline flags, ask an optional question, and open
+or download the generated artifacts. API keys can be entered in the sidebar for
+the current session or loaded from `.env`.
+
+Both `local` and `ui` require real provider keys and reject `mock/mock-v1`.
 
 ## Evaluation protocol (frozen on day one)
 

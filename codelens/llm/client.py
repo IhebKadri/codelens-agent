@@ -329,7 +329,7 @@ class LLMClient:
             total_attempts,
             False,
             elapsed_ms(),
-            error="all providers failed",
+            error=redact("; ".join(failures))[:500],
         )
         raise RuntimeError("All LLM providers failed: " + redact("; ".join(failures)))
 

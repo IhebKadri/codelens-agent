@@ -25,9 +25,9 @@ DEFAULT_LLM = "gemini/gemini-3.5-flash-lite,groq/openai/gpt-oss-120b"
 # Environment variable names read by from_env(), with their documented defaults.
 _INTEGRAL: dict[str, int] = {
     "CODELENS_MAX_RETRIES": 3,
-    "CODELENS_RPM": 10,
+    "CODELENS_RPM": 5,
     "CODELENS_TIMEOUT": 45,
-    "CODELENS_COOLDOWN_WAIT": 120,
+    "CODELENS_COOLDOWN_WAIT": 240,
     "CODELENS_MAX_FUNCTIONS": 16,
     "CODELENS_MAX_MODULES": 10,
     "CODELENS_MAX_SUBSYSTEMS": 3,

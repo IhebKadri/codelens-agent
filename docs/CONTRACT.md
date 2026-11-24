@@ -15,7 +15,7 @@ signatures without updating this file and every caller.
   fallback.
 * `CODELENS_CACHE_DIR` (default `.codelens/cache`),
   `CODELENS_RUNS_DIR` (default `runs`), `CODELENS_DATA_DIR` (default `data`),
-  `CODELENS_MAX_RETRIES` (default 3), `CODELENS_RPM` (default 25),
+  `CODELENS_MAX_RETRIES` (default 3), `CODELENS_RPM` (default 10),
   `CODELENS_TIMEOUT` (default 45 s), `CODELENS_MAX_FUNCTIONS` (16),
   `CODELENS_MAX_MODULES` (10), `CODELENS_MAX_SUBSYSTEMS` (3), `CODELENS_SEED` (13).
 

@@ -150,7 +150,7 @@ def cmd_local(args: argparse.Namespace, config: Config) -> None:
             config_name=args.config_name,
             question=question,
         )
-    except (ValueError, FileNotFoundError) as exc:
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
         raise SystemExit(str(exc)) from exc
     print(json.dumps(result, indent=2, ensure_ascii=False))
 

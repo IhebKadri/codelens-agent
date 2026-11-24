@@ -52,6 +52,11 @@ it is rate-limited. The offline `mock/mock-v1` provider exists only for the
 test suite and must be selected explicitly; it is never part of the default
 chain.
 
+`CODELENS_RPM` defaults to 10 to stay inside free-tier per-minute limits. If
+both providers are rate-limited, the client waits up to
+`CODELENS_COOLDOWN_WAIT` seconds (default 120) and retries automatically before
+failing.
+
 ## Before building: call budget
 
 ```bash

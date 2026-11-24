@@ -88,6 +88,19 @@ class LLMClient:
             error,
         )
 
+    def _cooldown_remaining(self, provider_name: str, provider: Any) -> float:
+        """Largest active cooldown for a provider, in seconds."""
+
+        try:
+            parked_until = float(getattr(provider, "cooldown_until", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            parked_until = 0.0
+        return max(
+            0.0,
+            parked_until - time.time(),
+            self.rate_limiter.cooldown_remaining(provider_name),
+        )
+
     def generate(
         self,
         prompt: str,
@@ -130,100 +143,125 @@ class LLMClient:
         failures: list[str] = []
         total_attempts = 0
         max_attempts = max(1, int(self.config.max_retries))
+        cooldown_budget = max(0, int(getattr(self.config, "cooldown_wait", 0) or 0))
+        waited = 0.0
 
-        for (provider_name, model), provider in zip(entries, self.providers):
-            key = (
-                primary_key
-                if (provider_name, model) == primary
-                else make_cache_key(
-                    provider_name, model, prompt, schema, temperature, max_tokens
-                )
-            )
-            # A previous failover may have populated this provider's key.
-            cached = self.cache.get(key)
-            if cached is not None:
-                self._log(
-                    stage_name, provider_name, model, prompt_hash,
-                    True, 0, True, elapsed_ms(),
-                )
-                return cached
-
-            if not provider.has_key():
-                failures.append(f"{provider_name}/{model}: no API key")
-                continue
-            try:
-                parked_until = float(getattr(provider, "cooldown_until", 0.0) or 0.0)
-            except (TypeError, ValueError):
-                parked_until = 0.0
-            if parked_until > time.time() or self.rate_limiter.is_cooling_down(provider_name):
-                failures.append(f"{provider_name}/{model}: cooling down")
-                continue
-
-            attempts = 0
-            for index in range(max_attempts):
-                self.rate_limiter.wait(provider_name)
-                attempts += 1
-                try:
-                    raw = provider.generate(
-                        prompt,
-                        model,
-                        schema,
-                        temperature,
-                        max_tokens,
-                        self.config.timeout,
+        while True:
+            failures = []
+            for (provider_name, model), provider in zip(entries, self.providers):
+                key = (
+                    primary_key
+                    if (provider_name, model) == primary
+                    else make_cache_key(
+                        provider_name, model, prompt, schema, temperature, max_tokens
                     )
+                )
+                # A previous failover or retry round may have filled this key.
+                cached = self.cache.get(key)
+                if cached is not None:
+                    self._log(
+                        stage_name, provider_name, model, prompt_hash,
+                        True, 0, True, elapsed_ms(),
+                    )
+                    return cached
+
+                if not provider.has_key():
+                    failures.append(f"{provider_name}/{model}: no API key")
+                    continue
+
+                remaining = self._cooldown_remaining(provider_name, provider)
+                if remaining > 0:
+                    failures.append(
+                        f"{provider_name}/{model}: cooling down ({remaining:.0f}s)"
+                    )
+                    continue
+
+                attempts = 0
+                for index in range(max_attempts):
+                    self.rate_limiter.wait(provider_name)
+                    attempts += 1
                     try:
-                        result = self._validate(raw, schema)
-                    except (ValueError, TypeError, ValidationError) as exc:
-                        # Exactly one schema-repair attempt per bad response.
-                        repair_prompt = prompt + REPAIR_SUFFIX.format(error=exc)
-                        self.rate_limiter.wait(provider_name)
-                        attempts += 1
-                        repaired = provider.generate(
-                            repair_prompt,
+                        raw = provider.generate(
+                            prompt,
                             model,
                             schema,
                             temperature,
                             max_tokens,
                             self.config.timeout,
                         )
-                        result = self._validate(repaired, schema)
+                        try:
+                            result = self._validate(raw, schema)
+                        except (ValueError, TypeError, ValidationError) as exc:
+                            # Exactly one schema-repair attempt per bad response.
+                            repair_prompt = prompt + REPAIR_SUFFIX.format(error=exc)
+                            self.rate_limiter.wait(provider_name)
+                            attempts += 1
+                            repaired = provider.generate(
+                                repair_prompt,
+                                model,
+                                schema,
+                                temperature,
+                                max_tokens,
+                                self.config.timeout,
+                            )
+                            result = self._validate(repaired, schema)
 
-                    try:
-                        self.cache.put(key, result)
-                    except OSError:
-                        pass  # caching must never turn a successful call into a failure
-                    self._log(
-                        stage_name, provider_name, model, prompt_hash,
-                        False, attempts, True, elapsed_ms(),
-                    )
-                    return result
+                        try:
+                            self.cache.put(key, result)
+                        except OSError:
+                            pass  # caching must never turn success into failure
+                        self._log(
+                            stage_name, provider_name, model, prompt_hash,
+                            False, attempts, True, elapsed_ms(),
+                        )
+                        return result
 
-                except RateLimitError as exc:
-                    self.rate_limiter.set_cooldown(provider_name, 60.0)
-                    provider.cooldown_until = time.time() + 60.0
-                    failures.append(
-                        f"{provider_name}/{model}: rate limited "
-                        f"(HTTP {exc.status_code or 429})"
-                    )
-                    break
-                except (TimeoutError, ProviderError) as exc:
-                    failures.append(
-                        f"{provider_name}/{model}: provider error: {exc}"
-                        + (f" (HTTP {exc.status_code})" if exc.status_code else "")
-                    )
-                    if index + 1 < max_attempts:
-                        time.sleep(0.5 * (2**index) + random.uniform(0.0, 0.1))
-                    continue
-                except Exception as exc:  # invalid repair, malformed response, ...
-                    failures.append(
-                        f"{provider_name}/{model}: {type(exc).__name__}: {exc}"
-                    )
-                    break
+                    except RateLimitError as exc:
+                        self.rate_limiter.set_cooldown(provider_name, 60.0)
+                        provider.cooldown_until = time.time() + 60.0
+                        failures.append(
+                            f"{provider_name}/{model}: rate limited "
+                            f"(HTTP {exc.status_code or 429})"
+                        )
+                        break
+                    except (TimeoutError, ProviderError) as exc:
+                        failures.append(
+                            f"{provider_name}/{model}: provider error: {exc}"
+                            + (f" (HTTP {exc.status_code})" if exc.status_code else "")
+                        )
+                        if index + 1 < max_attempts:
+                            time.sleep(0.5 * (2**index) + random.uniform(0.0, 0.1))
+                        continue
+                    except Exception as exc:  # invalid repair, malformed response, ...
+                        failures.append(
+                            f"{provider_name}/{model}: {type(exc).__name__}: {exc}"
+                        )
+                        break
 
-            # Exhausted retries (or a rate limit): try the next provider.
-            total_attempts += attempts
-            continue
+                # Exhausted retries (or a rate limit): try the next provider.
+                total_attempts += attempts
+
+            # Only quota/cooldown failures are worth waiting for. Other errors
+            # (bad key, bad model, malformed response) fail immediately.
+            quota_only = bool(failures) and all(
+                "cooling down" in item or "rate limited" in item
+                for item in failures
+            )
+            if not quota_only or waited >= cooldown_budget:
+                break
+
+            waits = [
+                self._cooldown_remaining(name, provider)
+                for (name, _model), provider in zip(entries, self.providers)
+            ]
+            waits = [value for value in waits if value > 0]
+            if not waits:
+                break
+            sleep_for = min(min(waits), cooldown_budget - waited)
+            if sleep_for <= 0:
+                break
+            time.sleep(sleep_for)
+            waited += sleep_for
 
         self._log(
             stage_name,

@@ -225,15 +225,23 @@ def _render_run_tab(config: Config, keys_ready: bool) -> None:
         from codelens.workspace import run_workspace
 
         with st.spinner("Building graph, documenting, verifying and rendering outputs..."):
-            result = run_workspace(
-                repo,
-                Path(out_path).expanduser(),
-                config,
-                use_graph=use_graph,
-                use_exploration=use_exploration,
-                use_verifier=use_verifier,
-                question=question or None,
-            )
+            try:
+                result = run_workspace(
+                    repo,
+                    Path(out_path).expanduser(),
+                    config,
+                    use_graph=use_graph,
+                    use_exploration=use_exploration,
+                    use_verifier=use_verifier,
+                    question=question or None,
+                )
+            except (ValueError, FileNotFoundError, RuntimeError) as exc:
+                st.error(str(exc))
+                st.caption(
+                    "If this was a quota error, wait for the cooldown shown above "
+                    "or lower CODELENS_RPM in .env, then retry."
+                )
+                return
         st.success("CodeLens finished.")
         _show_result(result)
 

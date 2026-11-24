@@ -14,9 +14,15 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from codelens.config import Config
+
+Progress = Callable[[str, float], None]
+
+
+def _noop_progress(message: str, fraction: float) -> None:
+    return None
 
 
 def provider_ready(config: Config) -> bool:
@@ -81,8 +87,15 @@ def run_workspace(
     config_name: str = "full",
     question: str | None = None,
     allow_mock: bool = False,
+    progress: Progress | None = None,
 ) -> dict[str, Any]:
-    """Run the full local pipeline and write all artifacts under ``out``."""
+    """Run the full local pipeline and write all artifacts under ``out``.
+
+    ``progress`` receives a short message and a fraction in ``[0, 1]`` so a CLI
+    or GUI can show live movement during the slow, rate-limited LLM stages.
+    """
+
+    progress = progress or _noop_progress
 
     if not allow_mock:
         assert_real_providers(config)
@@ -91,6 +104,7 @@ def run_workspace(
     out = Path(out).expanduser().resolve()
     if not repo.is_dir():
         raise FileNotFoundError(f"Repository directory does not exist: {repo}")
+    progress("Repository checked", 0.02)
 
     out.mkdir(parents=True, exist_ok=True)
 
@@ -105,29 +119,52 @@ def run_workspace(
     store = GraphStore.build(repo, config)
     graph_path = out / "graph.json"
     store.save(graph_path)
+    progress(
+        f"Graph built: {store.graph.number_of_nodes()} nodes / "
+        f"{store.graph.number_of_edges()} edges",
+        0.10,
+    )
 
     llm = LLMClient(config, stage="workspace")
     stats_before = llm.stats()
     agent = ExplorationAgent(store, llm, config)
+
+    def doc_progress(done: int, total: int, node: dict[str, Any]) -> None:
+        name = str(node.get("qualname") or node.get("name") or node.get("id", "unit"))
+        progress(
+            f"Documenting {name} ({done}/{total})",
+            0.10 + 0.60 * done / max(total, 1),
+        )
+
     docs = agent.document_repo(
         use_graph=use_graph,
         use_exploration=use_exploration,
         config_name=config_name,
+        on_unit=doc_progress,
     )
     if use_verifier:
-        Verifier(store, llm).verify_all(docs)
+        def verify_progress(done: int, total: int, doc: Any) -> None:
+            progress(
+                f"Verifying {getattr(doc, 'name', doc)} ({done}/{total})",
+                0.70 + 0.15 * done / max(total, 1),
+            )
+
+        Verifier(store, llm).verify_all(docs, on_doc=verify_progress)
 
     docs_path = out / "docs.json"
     _write_json(docs_path, {"docs": [doc.to_dict() for doc in docs]})
 
+    progress("Rendering documentation site", 0.87)
     site_dir = out / "site"
     site_config = render_site(docs, store, site_dir)
     site_index = site_dir / "docs" / "index.md"
     graph_html = render_graph(store, site_dir / "graph.html")
+    progress("Site generated", 0.90)
 
     answer: dict[str, Any] | None = None
     answer_path = out / "answer.json"
     if question and question.strip():
+        progress(f"Answering question: {question.strip()}", 0.93)
         qa = answer_question(
             llm, docs, store, question.strip(), qid="workspace", config=config_name
         )
@@ -147,12 +184,19 @@ def run_workspace(
             "verifier": use_verifier,
         },
         "config_name": config_name,
+        "limits": {
+            "functions": getattr(config, "max_functions", 16),
+            "modules": getattr(config, "max_modules", 10),
+            "subsystems": getattr(config, "max_subsystems", 3),
+            "claims_per_doc": getattr(config, "max_claims_per_doc", 4),
+        },
         "doc_units": len(docs),
         "graph_nodes": store.graph.number_of_nodes(),
         "graph_edges": store.graph.number_of_edges(),
         "calls": stats_after,
     }
     _write_json(metrics_path, metrics)
+    progress("Done", 1.0)
 
     return {
         "out": str(out),

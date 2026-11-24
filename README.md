@@ -106,7 +106,19 @@ python -m codelens.cli local --repo path/to/repo --out workspace \
 
 This writes `workspace/graph.json`, `workspace/docs.json`,
 `workspace/metrics.json`, `workspace/answer.json` (when a question is supplied),
-and `workspace/site/` with the MkDocs source and `graph.html`.
+and `workspace/site/` with the MkDocs source and `graph.html`. Live progress is
+printed to stderr during the slow LLM stages.
+
+The default run documents 30 units, which is about 90 real LLM calls: at 10
+calls/minute that takes roughly 9 minutes. For a fast first test use:
+
+```bash
+python -m codelens.cli local --quick --repo path/to/repo --out workspace_quick \
+    --question "What does Signer.unsign do?"
+```
+
+`--quick` uses 2 functions, 1 module and the architecture page (~12 calls,
+usually 1–2 minutes). It never changes the frozen evaluation.
 
 For a browser client:
 
@@ -116,8 +128,10 @@ python -m codelens.cli ui
 
 Then open `http://127.0.0.1:8501`. The GUI lets you type a repository path and
 an output directory, choose pipeline flags, ask an optional question, and open
-or download the generated artifacts. API keys can be entered in the sidebar for
-the current session or loaded from `.env`.
+or download the generated artifacts. **Quick run is enabled by default**; uncheck
+it for the full 30-unit run. A progress bar and status line show the current
+stage. API keys can be entered in the sidebar for the current session or loaded
+from `.env`.
 
 Both `local` and `ui` require real provider keys and reject `mock/mock-v1`.
 

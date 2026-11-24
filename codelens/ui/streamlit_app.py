@@ -208,6 +208,16 @@ def _render_run_tab(config: Config, keys_ready: bool) -> None:
     use_exploration = col2.checkbox("Exploration agent", value=True)
     use_verifier = col3.checkbox("Claim verifier", value=True)
 
+    quick = st.checkbox(
+        "Quick run (recommended first test: ~12 LLM calls instead of ~90)",
+        value=True,
+    )
+    if quick:
+        st.caption(
+            "Quick mode documents 2 functions, 1 module and the architecture page. "
+            "Uncheck it for the full 30-unit run."
+        )
+
     if not keys_ready:
         st.error(
             "No real API key is configured. Add GEMINI_API_KEY or GROQ_API_KEY "
@@ -224,24 +234,38 @@ def _render_run_tab(config: Config, keys_ready: bool) -> None:
 
         from codelens.workspace import run_workspace
 
-        with st.spinner("Building graph, documenting, verifying and rendering outputs..."):
-            try:
+        run_config = config.quick() if quick else config
+        config_name = "quick" if quick else "full"
+        progress_bar = st.progress(0.0)
+        status = st.empty()
+
+        def ui_progress(message: str, fraction: float) -> None:
+            status.caption(message)
+            progress_bar.progress(max(0.0, min(1.0, fraction)))
+
+        try:
+            with st.spinner("Working through the rate-limited LLM stages..."):
                 result = run_workspace(
                     repo,
                     Path(out_path).expanduser(),
-                    config,
+                    run_config,
                     use_graph=use_graph,
                     use_exploration=use_exploration,
                     use_verifier=use_verifier,
+                    config_name=config_name,
                     question=question or None,
+                    progress=ui_progress,
                 )
-            except (ValueError, FileNotFoundError, RuntimeError) as exc:
-                st.error(str(exc))
-                st.caption(
-                    "If this was a quota error, wait for the cooldown shown above "
-                    "or lower CODELENS_RPM in .env, then retry."
-                )
-                return
+        except (ValueError, FileNotFoundError, RuntimeError) as exc:
+            status.caption("Stopped.")
+            st.error(str(exc))
+            st.caption(
+                "If this was a quota error, wait for the cooldown shown above "
+                "or lower CODELENS_RPM in .env, then retry."
+            )
+            return
+        progress_bar.progress(1.0)
+        status.empty()
         st.success("CodeLens finished.")
         _show_result(result)
 

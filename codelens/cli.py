@@ -139,6 +139,13 @@ def cmd_local(args: argparse.Namespace, config: Config) -> None:
     from codelens.workspace import run_workspace
 
     question = " ".join(args.question) if args.question else None
+    if args.quick:
+        config = config.quick()
+    config_name = "quick" if args.quick and args.config_name == "full" else args.config_name
+
+    def cli_progress(message: str, fraction: float) -> None:
+        print(f"[{fraction:>5.0%}] {message}", file=sys.stderr, flush=True)
+
     try:
         result = run_workspace(
             Path(args.repo),
@@ -147,8 +154,9 @@ def cmd_local(args: argparse.Namespace, config: Config) -> None:
             use_graph=not args.no_graph,
             use_exploration=not args.no_exploration,
             use_verifier=not args.no_verifier,
-            config_name=args.config_name,
+            config_name=config_name,
             question=question,
+            progress=cli_progress,
         )
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
         raise SystemExit(str(exc)) from exc
@@ -247,6 +255,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-graph", action="store_true")
     p.add_argument("--no-exploration", action="store_true")
     p.add_argument("--no-verifier", action="store_true")
+    p.add_argument(
+        "--quick", action="store_true",
+        help="fast smoke run: 2 functions, 1 module, architecture only (~12 LLM calls)",
+    )
     p.set_defaults(func=cmd_local)
 
     p = sub.add_parser("ui", help="launch the local Streamlit client")

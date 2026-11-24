@@ -16,7 +16,7 @@ present or absent is reported by the probe script.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +119,22 @@ class Config:
         """Alias used by callers that prefer the ``providers`` name."""
 
         return self.llm
+
+    def quick(self) -> "Config":
+        """Return a small copy for fast local smoke runs.
+
+        Four documentation units (2 functions, 1 module, 1 architecture page)
+        mean roughly 12 LLM calls instead of about 90 for the default run.
+        Evaluation and reporting never use this mode.
+        """
+
+        return replace(
+            self,
+            max_functions=2,
+            max_modules=1,
+            max_subsystems=0,
+            max_claims_per_doc=2,
+        )
 
     @classmethod
     def from_env(cls, dotenv: str | Path = ".env") -> "Config":

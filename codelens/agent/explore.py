@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from codelens.agent.prompts import document_prompt, plan_prompt
 from codelens.agent.tools import AgentTools
@@ -246,6 +246,7 @@ class ExplorationAgent:
         use_graph: bool = True,
         use_exploration: bool = True,
         config_name: str = "full",
+        on_unit: Callable[[int, int, dict[str, Any]], None] | None = None,
     ) -> list[DocUnit]:
         cfg = self.config
         max_functions = max_functions if max_functions is not None else getattr(cfg, "max_functions", 16)
@@ -255,21 +256,30 @@ class ExplorationAgent:
         docs: list[DocUnit] = []
         functions = self._function_nodes(int(max_functions))
         modules = self._module_nodes(int(max_modules))
+        groups = self._group_nodes(modules)
+        subsystems = list(groups.items())[: int(max_subsystems)]
+        all_module_nodes = self.store.nodes(kind="module")
+        total = len(functions) + len(modules) + len(subsystems) + 1
+
+        def emit(node: dict[str, Any]) -> None:
+            if on_unit is not None:
+                on_unit(len(docs), total, node)
 
         for node in functions:
             docs.append(self.document_unit(node, "function", use_graph=use_graph,
                                            use_exploration=use_exploration, config_name=config_name))
+            emit(node)
         for node in modules:
             docs.append(self.document_unit(node, "module", use_graph=use_graph,
                                            use_exploration=use_exploration, config_name=config_name))
+            emit(node)
 
-        groups = self._group_nodes(modules)
-        all_module_nodes = self.store.nodes(kind="module")
-        for i, (name, members) in enumerate(list(groups.items())[:int(max_subsystems)]):
+        for name, members in subsystems:
             synthetic = self._synthetic_node(f"subsystem:{name}", name.split("/")[-1],
                                              members[0].get("file", ""), members)
             docs.append(self.document_unit(synthetic, "subsystem", use_graph=False,
                                            use_exploration=use_exploration, config_name=config_name))
+            emit(synthetic)
 
         arch = self._synthetic_node(
             f"architecture:{self.repo}", f"Architecture of {self.repo}",
@@ -278,6 +288,7 @@ class ExplorationAgent:
         )
         docs.append(self.document_unit(arch, "architecture", use_graph=False,
                                        use_exploration=use_exploration, config_name=config_name))
+        emit(arch)
         return docs
 
 

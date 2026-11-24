@@ -28,10 +28,25 @@ def test_workspace_writes_all_outputs(tmp_path: Path, monkeypatch) -> None:
     (repo / "pkg" / "__init__.py").write_text("", encoding="utf-8")
     (repo / "pkg" / "greet.py").write_text(SOURCE, encoding="utf-8")
 
+    quick = config.quick()
+    assert quick.max_functions == 2 and quick.max_modules == 1
+    assert quick.max_subsystems == 0
+    assert config.max_functions == 16  # original is untouched
+
     out = tmp_path / "workspace"
+    progress: list[tuple[str, float]] = []
     result = run_workspace(
-        repo, out, config, question="What does greet return?", allow_mock=True
+        repo,
+        out,
+        quick,
+        question="What does greet return?",
+        allow_mock=True,
+        progress=lambda msg, pct: progress.append((msg, pct)),
     )
+
+    assert progress and progress[0][0] == "Repository checked"
+    assert progress[-1][0] == "Done" and progress[-1][1] == 1.0
+    assert all(0.0 <= value <= 1.0 for _, value in progress)
 
     for name in ("graph.json", "docs.json", "metrics.json", "answer.json"):
         assert (out / name).is_file(), name

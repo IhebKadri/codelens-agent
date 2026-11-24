@@ -9,7 +9,7 @@ finds support in the lines the author pointed at.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from codelens.agent.prompts import verify_prompt
 from codelens.models import Citation, DocUnit
@@ -75,7 +75,13 @@ class Verifier:
                 claim.supported = False
         return doc
 
-    def verify_all(self, docs: list[DocUnit]) -> list[DocUnit]:
-        for doc in docs:
+    def verify_all(
+        self,
+        docs: list[DocUnit],
+        on_doc: Callable[[int, int, DocUnit], None] | None = None,
+    ) -> list[DocUnit]:
+        for index, doc in enumerate(docs, start=1):
             self.verify_doc(doc)
+            if on_doc is not None:
+                on_doc(index, len(docs), doc)
         return docs

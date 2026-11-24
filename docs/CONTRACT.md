@@ -79,12 +79,17 @@ repo-relative `file` and inclusive 1-based `start_line`/`end_line`.
 ## Local workspace (`codelens/workspace.py`)
 
 ```python
-result = run_workspace(repo, out, config, question=..., allow_mock=False)
+result = run_workspace(
+    repo, out, config.quick(), question=..., progress=lambda msg, pct: ...
+)
 ```
 
 It produces `graph.json`, `docs.json`, `metrics.json`, optional `answer.json`
-and `site/` under `out`, and returns their paths. `assert_real_providers()`
-rejects mock configurations and missing keys unless `allow_mock=True` is passed
-explicitly by tests. The Streamlit client (`codelens/ui/streamlit_app.py`) and
-`python -m codelens.cli local` both call this function; `codelens.cli ui` starts
-the browser client.
+and `site/` under `out`, and returns their paths. The optional `progress`
+callback receives a message and a fraction in `[0, 1]`; the CLI prints it and
+the GUI renders a progress bar. `Config.quick()` reduces the run to 4 doc units
+(~12 LLM calls) and is only for local smoke tests, never for the frozen
+evaluation. `assert_real_providers()` rejects mock configurations and missing
+keys unless `allow_mock=True` is passed explicitly by tests. The Streamlit
+client (`codelens/ui/streamlit_app.py`) and `python -m codelens.cli local` both
+call this function; `codelens.cli ui` starts the browser client.

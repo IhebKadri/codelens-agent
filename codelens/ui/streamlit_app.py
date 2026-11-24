@@ -1,16 +1,19 @@
-"""Streamlit client for running and browsing CodeLens workspaces.
+"""Streamlit client for running and exploring CodeLens workspaces.
 
 The client runs the same real-provider pipeline as the CLI. It never falls back
 to mock data: API keys must come from ``.env`` or be typed into the sidebar for
-the current browser session.
+the current browser session. After a run, the graph, documentation and QA are
+available inline in the same page.
 """
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 try:  # pragma: no cover - depends on the local environment
     import streamlit as st
@@ -23,6 +26,8 @@ from codelens.qa.answer import answer_question
 
 _GITHUB_BLOB = "https://github.com/local/blob/main"
 _DEFAULT_CHAIN = "gemini/gemini-3.5-flash-lite,groq/openai/gpt-oss-120b"
+_MAX_GRAPH_HTML = 8_000_000
+_MAX_DOCS_SHOWN = 200
 
 
 class _FileOnlyStore:
@@ -89,10 +94,8 @@ def _run_dirs(root: Path) -> list[Path]:
     return sorted((path for path in root.iterdir() if path.is_dir()), key=lambda p: p.name)
 
 
-def _load_docs(run_dir: Path | None) -> list[DocUnit]:
-    if run_dir is None:
-        return []
-    data = _read_json(run_dir / "docs.json")
+def _docs_from_file(path: Path) -> list[DocUnit]:
+    data = _read_json(path)
     if isinstance(data, dict):
         data = data.get("docs", [])
     if not isinstance(data, list):
@@ -102,15 +105,24 @@ def _load_docs(run_dir: Path | None) -> list[DocUnit]:
         if isinstance(item, DocUnit):
             docs.append(item)
         elif isinstance(item, dict):
-            docs.append(DocUnit.from_dict(item))
+            try:
+                docs.append(DocUnit.from_dict(item))
+            except (TypeError, ValueError, KeyError):
+                continue
     return docs
+
+
+def _load_docs(run_dir: Path | None) -> list[DocUnit]:
+    if run_dir is None:
+        return []
+    return _docs_from_file(Path(run_dir) / "docs.json")
 
 
 def _load_metrics(run_dir: Path | None) -> dict[str, Any]:
     if run_dir is None:
         return {}
     for name in ("metrics.json", "summary.json"):
-        data = _read_json(run_dir / name)
+        data = _read_json(Path(run_dir) / name)
         if isinstance(data, dict):
             return data
     return {}
@@ -131,7 +143,7 @@ def _repo_path(run_dir: Path, metrics: dict[str, Any]) -> Path:
 
 
 def _load_store(run_dir: Path, metrics: dict[str, Any]) -> Any:
-    snapshot = run_dir / "graph.json"
+    snapshot = Path(run_dir) / "graph.json"
     if snapshot.exists():
         try:
             from codelens.graph.store import GraphStore
@@ -147,54 +159,264 @@ def _citation_markdown(citation: Citation) -> str:
     start = max(int(citation.start_line or 1), 1)
     end = max(int(citation.end_line or start), start)
     label = f"{file_name}:{start}-{end}" if end > start else f"{file_name}:{start}"
-    url = f"{_GITHUB_BLOB}/{file_name}#L{start}" + (f"-L{end}" if end > start else "")
-    return f"[{label}]({url})"
-
-
-def _show_result(result: dict[str, Any]) -> None:
-    st.subheader("Outputs")
-    st.json({
-        "repository": result["repo"],
-        "output": result["out"],
-        "documentation units": result["doc_units"],
-        "graph nodes": result["graph_nodes"],
-        "graph edges": result["graph_edges"],
-        "calls": result["calls"],
-    })
-
-    paths = result["paths"]
-    labels = (
-        ("Documentation home", "site_index"),
-        ("MkDocs site config", "site"),
-        ("Interactive graph", "graph_html"),
-        ("Graph snapshot", "graph"),
-        ("Documentation JSON", "docs"),
-        ("Metrics / call log summary", "metrics"),
+    safe_label = html_lib.escape(label, quote=False)
+    url = (
+        f"{_GITHUB_BLOB}/{quote(file_name, safe='/')}#L{start}"
+        + (f"-L{end}" if end > start else "")
     )
-    for label, key in labels:
-        value = paths.get(key)
-        if value and Path(value).exists():
-            uri = Path(value).resolve().as_uri()
-            st.markdown(f"- [{label}]({uri})")
+    return f"[{safe_label}]({url})"
 
-    docs_path = Path(paths["docs"])
-    if docs_path.is_file():
-        st.download_button(
-            "Download docs.json", data=docs_path.read_bytes(), file_name="docs.json"
-        )
 
-    if result.get("answer"):
-        st.subheader("Answer")
-        st.write(result["answer"].get("answer", ""))
-        citations = result["answer"].get("citations") or []
-        if citations:
-            markdown = ", ".join(
-                _citation_markdown(Citation.from_dict(item)) for item in citations
+def _graph_file(run_dir: Path, paths: dict[str, Any] | None = None) -> Path | None:
+    candidates = [
+        Path(paths["graph_html"]) if paths and paths.get("graph_html") else None,
+        Path(run_dir) / "site" / "graph.html",
+        Path(run_dir) / "graph.html",
+    ]
+    for candidate in candidates:
+        if candidate is not None and candidate.is_file():
+            return candidate
+    return None
+
+
+def _render_graph_inline(
+    run_dir: Path, paths: dict[str, Any] | None = None, key_prefix: str = "graph"
+) -> None:
+    graph_file = _graph_file(run_dir, paths)
+    if graph_file is None:
+        st.info("No graph.html was found for this run.")
+        return
+
+    try:
+        raw = graph_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        st.error(f"Could not read the graph: {exc}")
+        return
+
+    if len(raw) > _MAX_GRAPH_HTML:
+        st.warning("The graph page is unusually large; use the download link below.")
+    else:
+        from streamlit.components.v1 import html as component_html
+
+        st.caption("Interactive Pyvis graph — drag nodes, zoom and hover for details.")
+        component_html(raw, height=760, scrolling=True)
+
+    st.download_button(
+        "Download graph.html",
+        data=graph_file.read_bytes(),
+        file_name="graph.html",
+        key=f"{key_prefix}::graph_dl::{run_dir.resolve()}::{graph_file.name}",
+    )
+
+
+def _render_docs_inline(
+    docs: list[DocUnit], run_dir: Path, key_prefix: str = "docs"
+) -> None:
+    if not docs:
+        st.info("No documentation units were found in this run.")
+        return
+
+    kinds = sorted({str(doc.kind or "other") for doc in docs})
+    selected_kinds = st.multiselect(
+        "Documentation kinds", kinds, default=kinds,
+        key=f"{key_prefix}::doc_kinds::{run_dir.resolve()}",
+    )
+    needle = st.text_input(
+        "Filter documentation", placeholder="name, summary or claim text",
+        key=f"{key_prefix}::doc_filter::{run_dir.resolve()}",
+    ).strip().lower()
+
+    shown = 0
+    for doc in docs:
+        if str(doc.kind or "other") not in selected_kinds:
+            continue
+        haystack = " ".join(
+            str(doc.name or ""), str(doc.summary or ""), str(doc.text or "")
+        ).lower()
+        if needle and needle not in haystack:
+            continue
+        if shown >= _MAX_DOCS_SHOWN:
+            st.warning(f"Showing only the first {_MAX_DOCS_SHOWN} matching units.")
+            break
+        shown += 1
+
+        with st.expander(f"**{html_lib.escape(str(doc.kind or 'other'))}** · {html_lib.escape(str(doc.name or doc.id))}"):
+            st.text(doc.summary or "No summary available.")
+            for claim in doc.claims or []:
+                text = str(getattr(claim, "text", "") or "")
+                supported = bool(getattr(claim, "supported", False))
+                status = "supported" if supported else "not supported"
+                st.markdown(f"**{html_lib.escape(str(getattr(claim, 'kind', 'claim')))}** · {status}")
+                st.text(text or "(empty claim)")
+                reason = str(getattr(claim, "verdict_reason", "") or "")
+                if reason:
+                    st.caption(f"Verifier: {html_lib.escape(reason)}")
+                rewrite = str(getattr(claim, "rewritten_text", "") or "")
+                if rewrite:
+                    st.caption(f"Rewrite: {html_lib.escape(rewrite)}")
+                cites = [
+                    _citation_markdown(c) for c in (getattr(claim, "citations", []) or [])
+                ]
+                if cites:
+                    st.markdown("Citations: " + ", ".join(cites))
+            unit_cites = [_citation_markdown(c) for c in (doc.citations or [])]
+            if unit_cites:
+                st.markdown("Unit citations: " + ", ".join(unit_cites))
+            tools = [str(item) for item in (getattr(doc, "tool_calls", []) or [])]
+            if tools:
+                st.caption("Exploration tools: " + ", ".join(html_lib.escape(t) for t in tools))
+
+    index_md = Path(run_dir) / "site" / "docs" / "index.md"
+    if index_md.is_file():
+        with st.expander("Generated Markdown index"):
+            try:
+                st.code(index_md.read_text(encoding="utf-8"), language="markdown")
+            except (OSError, UnicodeError):
+                st.caption("Index could not be read.")
+
+
+def _show_answer(answer: dict[str, Any] | None) -> None:
+    if not answer:
+        return
+    st.subheader("Answer")
+    st.text(str(answer.get("answer") or "Not available."))
+    citations = answer.get("citations") or []
+    if citations:
+        links: list[str] = []
+        for item in citations:
+            try:
+                links.append(_citation_markdown(Citation.from_dict(item)))
+            except (TypeError, ValueError, KeyError):
+                continue
+        if links:
+            st.markdown("Citations: " + ", ".join(links))
+    question = str(answer.get("question") or "").strip()
+    if question:
+        st.caption(f"Question: {html_lib.escape(question)}")
+
+
+def _render_qa_inline(
+    run_dir: Path,
+    docs: list[DocUnit],
+    metrics: dict[str, Any],
+    config: Config,
+    keys_ready: bool,
+    key_prefix: str = "qa",
+) -> None:
+    answer_key = f"qa::{run_dir.resolve()}"
+    stored = st.session_state.get(answer_key)
+    if stored:
+        _show_answer(stored)
+        if st.button("Clear answer", key=f"{key_prefix}::qa_clear::{run_dir.resolve()}"):
+            st.session_state.pop(answer_key, None)
+            st.rerun()
+
+    question = st.text_input(
+        "Ask a question about this run",
+        placeholder="e.g. What does Signer.unsign do?",
+        key=f"{key_prefix}::qa_input::{run_dir.resolve()}",
+    )
+    if not st.button("Ask", type="primary", key=f"{key_prefix}::qa_ask::{run_dir.resolve()}"):
+        return
+    if not question.strip():
+        st.warning("Type a question first.")
+        return
+    if not keys_ready:
+        st.error("A real API key is required for QA. Mock answering is disabled.")
+        return
+
+    from codelens.llm.client import LLMClient
+
+    llm = LLMClient(config, stage="qa")
+    with st.spinner("Retrieving documentation and answering..."):
+        try:
+            answer = answer_question(
+                llm, docs, _load_store(run_dir, metrics), question.strip(),
+                qid="ui-question",
             )
-            st.write("Citations: " + markdown)
+        except Exception as exc:  # noqa: BLE001 - UI must show a clean error
+            st.error(str(exc))
+            return
+    payload = answer.to_dict()
+    st.session_state[answer_key] = payload
+    _show_answer(payload)
+
+
+def _render_results_workspace(
+    run_dir: Path,
+    config: Config,
+    keys_ready: bool,
+    *,
+    result: dict[str, Any] | None = None,
+    key_prefix: str = "results",
+) -> None:
+    run_dir = Path(run_dir)
+    metrics = _load_metrics(run_dir) or (result or {})
+    paths = (result or {}).get("paths") or {}
+    docs = _load_docs(run_dir)
+    if not docs and paths.get("docs"):
+        docs = _docs_from_file(Path(paths["docs"]))
+
+    st.subheader("Run results")
+    cols = st.columns(4)
+    cols[0].metric("Doc units", metrics.get("doc_units", len(docs)))
+    cols[1].metric("Graph nodes", metrics.get("graph_nodes", "—"))
+    cols[2].metric("Graph edges", metrics.get("graph_edges", "—"))
+    calls = metrics.get("calls") or {}
+    cols[3].metric("LLM stages", len(calls) if isinstance(calls, dict) else "—")
+
+    tabs = st.tabs(["Documentation", "Graph", "Ask / answers", "Files"])
+    with tabs[0]:
+        _render_docs_inline(docs, run_dir, key_prefix=f"{key_prefix}::docs")
+    with tabs[1]:
+        _render_graph_inline(run_dir, paths, key_prefix=f"{key_prefix}::graph")
+    with tabs[2]:
+        _render_qa_inline(run_dir, docs, metrics, config, keys_ready, key_prefix=f"{key_prefix}::qa")
+        if result and result.get("answer"):
+            st.caption("Answer produced during the run:")
+            _show_answer(result["answer"])
+    with tabs[3]:
+        details: dict[str, Any] = {
+            "repository": metrics.get("repo_path") or (result or {}).get("repo"),
+            "output": str(run_dir),
+            "limits": metrics.get("limits", {}),
+            "flags": metrics.get("flags", {}),
+            "calls": calls,
+        }
+        st.json(details)
+        for label, key in (
+            ("Documentation JSON", "docs"),
+            ("Metrics JSON", "metrics"),
+            ("Graph snapshot", "graph"),
+            ("MkDocs config", "site"),
+            ("Documentation home", "site_index"),
+            ("Interactive graph", "graph_html"),
+        ):
+            value = paths.get(key) or (run_dir / f"{key}.json")
+            path = Path(value)
+            if path.is_file():
+                st.download_button(
+                    f"Download {label}",
+                    data=path.read_bytes(),
+                    file_name=path.name,
+                    key=f"{key_prefix}::dl::{run_dir.resolve()}::{key}",
+                )
+
+
+def _show_result(
+    result: dict[str, Any], config: Config, keys_ready: bool, key_prefix: str = "run"
+) -> None:
+    run_dir = Path(result["out"])
+    st.session_state["last_run_dir"] = str(run_dir)
+    st.session_state["last_result"] = result
+    st.session_state.pop(f"qa::{run_dir.resolve()}", None)
+    _render_results_workspace(
+        run_dir, config, keys_ready, result=result, key_prefix=key_prefix
+    )
 
 
 def _render_run_tab(config: Config, keys_ready: bool) -> None:
+    just_rendered = False
     st.subheader("Run CodeLens on a local repository")
     repo_path = st.text_input(
         "Local Python repository",
@@ -266,8 +488,14 @@ def _render_run_tab(config: Config, keys_ready: bool) -> None:
             return
         progress_bar.progress(1.0)
         status.empty()
-        st.success("CodeLens finished.")
-        _show_result(result)
+        st.success("CodeLens finished. Results are shown below.")
+        _show_result(result, run_config, keys_ready, key_prefix="run")
+        just_rendered = True
+
+    last_dir = st.session_state.get("last_run_dir")
+    if not just_rendered and last_dir and Path(last_dir).is_dir():
+        with st.expander("Reopen the last run results", expanded=False):
+            _render_results_workspace(Path(last_dir), config, keys_ready, key_prefix="last")
 
 
 def _render_browse_tab(config: Config, keys_ready: bool) -> None:
@@ -277,47 +505,8 @@ def _render_browse_tab(config: Config, keys_ready: bool) -> None:
     if not runs:
         st.info(f"No run directories found under {root}.")
         return
-
     selected = st.selectbox("Run directory", [str(path) for path in runs])
-    run_dir = Path(selected)
-    docs = _load_docs(run_dir)
-    metrics = _load_metrics(run_dir)
-    if metrics:
-        st.json(metrics)
-    st.caption(f"Loaded {len(docs)} documentation unit(s) from {run_dir}.")
-
-    question = st.text_input("Question about this run")
-    if st.button("Answer") and question.strip():
-        if not keys_ready:
-            st.error("A real API key is required for QA. Mock answering is disabled.")
-            return
-        from codelens.llm.client import LLMClient
-
-        llm = LLMClient(config, stage="qa")
-        with st.spinner("Retrieving documentation and answering..."):
-            answer = answer_question(
-                llm, docs, _load_store(run_dir, metrics),
-                question.strip(), qid="ui-question",
-            )
-        st.subheader("Answer")
-        st.write(answer.answer)
-        if answer.citations:
-            st.write("Citations: " + ", ".join(_citation_markdown(c) for c in answer.citations))
-        else:
-            st.caption("No citations were returned.")
-
-    with st.expander(f"Documents ({len(docs)})"):
-        for doc in docs:
-            st.markdown(f"**{doc.name}** (`{doc.id}`)")
-            st.write(doc.summary or "No summary available.")
-
-    graph_html = run_dir / "site" / "graph.html"
-    if not graph_html.is_file():
-        graph_html = run_dir / "graph.html"
-    if graph_html.is_file():
-        st.markdown(f"[Open graph visualization]({graph_html.resolve().as_uri()})")
-    else:
-        st.caption(f"No graph.html found under {run_dir}.")
+    _render_results_workspace(Path(selected), config, keys_ready, key_prefix="browse")
 
 
 def main() -> None:

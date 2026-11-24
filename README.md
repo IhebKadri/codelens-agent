@@ -127,11 +127,21 @@ python -m codelens.cli ui
 ```
 
 Then open `http://127.0.0.1:8501`. The GUI lets you type a repository path and
-an output directory, choose pipeline flags, ask an optional question, and open
-or download the generated artifacts. **Quick run is enabled by default**; uncheck
-it for the full 30-unit run. A progress bar and status line show the current
-stage. API keys can be entered in the sidebar for the current session or loaded
-from `.env`.
+an output directory, choose pipeline flags, ask an optional question, and watch
+a progress bar during the run. **Quick run is enabled by default**; uncheck it
+for the full 30-unit run.
+
+When the run finishes, the results appear inline in the same page with four
+tabs:
+
+- **Documentation** — filter the generated units, read summaries, claims,
+  verifier verdicts and code citations
+- **Graph** — the interactive Pyvis graph embedded directly in the UI
+- **Ask / answers** — query this run and see citations without leaving the page
+- **Files** — inspect call counts and download every generated artifact
+
+The **Browse** tab opens any earlier run with the same inline views. API keys
+can be entered in the sidebar for the current session or loaded from `.env`.
 
 Both `local` and `ui` require real provider keys and reject `mock/mock-v1`.
 

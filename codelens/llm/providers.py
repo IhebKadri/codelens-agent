@@ -18,6 +18,8 @@ from urllib.parse import quote
 import requests
 from requests import exceptions as rex
 
+from codelens.security import redact
+
 
 class ProviderError(Exception):
     """A provider-side failure with an optional HTTP status code."""
@@ -114,15 +116,25 @@ class BaseProvider:
         }
         status = self.last_status
         if status in (429, 503):
+            detail = ""
+            try:
+                detail = str(response.text)[:500]
+            except (AttributeError, TypeError, ValueError):
+                pass
             raise RateLimitError(
-                self._redact(f"{self.name} rate limited (HTTP {status})"),
+                self._redact(f"{self.name} rate limited (HTTP {status}): {redact(detail)}"),
                 status_code=status,
                 provider=self.name,
                 headers=self.last_headers,
             )
         if status >= 400:
+            detail = ""
+            try:
+                detail = str(response.text)[:500]
+            except (AttributeError, TypeError, ValueError):
+                pass
             raise ProviderError(
-                self._redact(f"{self.name} returned HTTP {status}"),
+                self._redact(f"{self.name} returned HTTP {status}: {redact(detail)}"),
                 status_code=status,
                 provider=self.name,
                 headers=self.last_headers,

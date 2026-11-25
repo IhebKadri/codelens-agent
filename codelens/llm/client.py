@@ -232,19 +232,48 @@ class LLMClient:
                     continue
 
                 attempts = 0
+
+                def invoke(prompt_text: str, active_schema: dict[str, Any] | None) -> Any:
+                    """Call a provider, with one fallback for Groq's empty JSON."""
+
+                    nonlocal attempts
+                    try:
+                        return provider.generate(
+                            prompt_text,
+                            model,
+                            active_schema,
+                            temperature,
+                            max_tokens,
+                            self.config.timeout,
+                        )
+                    except ProviderError as exc:
+                        # Groq can reject a structured request with an empty
+                        # generation. The prompt already contains the schema, so
+                        # a plain-text retry is safe and still locally validated.
+                        if (
+                            active_schema is not None
+                            and exc.status_code == 400
+                            and "json_validate_failed" in str(exc)
+                        ):
+                            self.rate_limiter.wait(provider_name)
+                            self._reserve_call()
+                            attempts += 1
+                            return provider.generate(
+                                prompt_text,
+                                model,
+                                None,
+                                temperature,
+                                max_tokens,
+                                self.config.timeout,
+                            )
+                        raise
+
                 for index in range(max_attempts):
                     self.rate_limiter.wait(provider_name)
                     self._reserve_call()
                     attempts += 1
                     try:
-                        raw = provider.generate(
-                            prompt,
-                            model,
-                            schema,
-                            temperature,
-                            max_tokens,
-                            self.config.timeout,
-                        )
+                        raw = invoke(prompt, schema)
                         try:
                             result = self._validate(raw, schema)
                         except (ValueError, TypeError, ValidationError) as exc:
@@ -253,14 +282,7 @@ class LLMClient:
                             self.rate_limiter.wait(provider_name)
                             self._reserve_call()
                             attempts += 1
-                            repaired = provider.generate(
-                                repair_prompt,
-                                model,
-                                schema,
-                                temperature,
-                                max_tokens,
-                                self.config.timeout,
-                            )
+                            repaired = invoke(repair_prompt, schema)
                             result = self._validate(repaired, schema)
 
                         try:

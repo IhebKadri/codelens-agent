@@ -138,3 +138,54 @@ def test_agent_file_tool_cannot_leave_the_repository(tmp_path: Path) -> None:
     result = tools.run("read_file", "../secret.txt")
     assert "DO NOT READ" not in result
     assert "not available" in result.lower()
+
+
+def test_groq_json_validation_error_falls_back_without_response_format(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from codelens.config import Config
+    from codelens.llm.client import LLMClient
+    from codelens.llm.providers import ProviderError
+
+    class _StrictJsonProvider:
+        name = "fake"
+        cooldown_until = 0.0
+
+        def __init__(self) -> None:
+            self.schemas: list[Any] = []
+
+        def has_key(self) -> bool:
+            return True
+
+        def generate(self, *args: Any, **kwargs: Any) -> str:
+            self.schemas.append(args[2])
+            if args[2] is not None:
+                raise ProviderError(
+                    "json_validate_failed: empty generation",
+                    status_code=400,
+                    provider="fake",
+                )
+            return '{"ok": true}'
+
+    provider = _StrictJsonProvider()
+    monkeypatch.setattr(
+        "codelens.llm.client.build_provider", lambda name, config: provider
+    )
+    config = Config(
+        llm=[("fake", "fake-v1")],
+        cache_dir=str(tmp_path / "cache"),
+        runs_dir=str(tmp_path / "runs"),
+        max_retries=1,
+        max_total_calls=10,
+    )
+    client = LLMClient(config, stage="test")
+    client.reset_call_counter()
+    schema = {
+        "type": "object",
+        "properties": {"ok": {"type": "boolean"}},
+        "required": ["ok"],
+    }
+
+    assert client.generate("prompt", schema=schema) == {"ok": True}
+    assert provider.schemas == [schema, None]
+    assert client.calls_used() == 2

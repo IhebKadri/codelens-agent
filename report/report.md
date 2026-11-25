@@ -2,8 +2,6 @@
 
 *Agent de compréhension de code : graphe vérifié et documentation hiérarchique.*
 
-> **Note.** Résultats hors ligne avec le fournisseur `mock` (aucune clé API) : le tuyau et les coûts sont validés, mais pas la qualité des modèles gratuits. Relancer avec des clés pour obtenir les chiffres définitifs.
-
 ## 1. Problème et utilisateurs
 
 Comprendre un dépôt inconnu coûte du temps : les documents sont absents ou obsolètes et les outils de recherche ne relient pas les abstractions entre elles. CodeLens construit un graphe de code à partir de l'AST, puis une documentation en quatre niveaux dont chaque affirmation cite des lignes précises. Utilisateurs : développeurs rejoignant un projet, relecteurs, étudiants, et responsables de la maintenance qui doivent vérifier qu'une explication correspond encore au code.
@@ -40,30 +38,25 @@ Référence naïve : découpage des fichiers en segments de 3 200 caractères, u
 
 | Configuration | Justesse | Preuve trouvée | Fidélité | Appels | Appels API |
 |---|---:|---:|---:|---:|---:|
-| full | 10.0 % | 40.0 % | 97.6 % | 208 | 9 |
-| naive_baseline | 12.5 % | 37.5 % | n/a | 44 | 10 |
-| no_graph | 9.4 % | 43.8 % | 100.0 % | 110 | 0 |
-| no_exploration | 9.4 % | 43.8 % | 100.0 % | 84 | 0 |
-| no_verifier | 9.4 % | 43.8 % | n/a | 84 | 0 |
+| full | 60.0 % | 60.0 % | 83.6 % | 208 | 52 |
 
 Appels du système complet par étape : baseline_documentation : 0, documentation : 56, exploration : 56, qa : 40, verification : 56.
 
-Fidélité avant vérification : 97.6 % ; après vérification : 97.6 %. Précision des citations : 57.4 %.
+Fidélité avant vérification : 83.6 % ; après vérification : 83.6 %. Précision des citations : 57.4 %.
 Le cache disque explique que peu d'appels API apparaissent : les appels logués incluent les réponses servies sans réseau lors des exécutions répétées.
 
-Contribution des composants (perte lors de l'ablation) — no_graph : +0.6 points de justesse; no_exploration : +0.6 points de justesse; no_verifier : +0.6 points de justesse.
 
 ## 7. Analyse des erreurs
 
-- **q001** (fact) : attendu HMACAlgorithm ; obtenu « class SigningAlgorithm: ». Preuve : src/itsdangerous/signer.py:170.
-- **q002** (fact) : attendu django-concat ; obtenu « The default key Signer.derive_key design: derivation choices can be overridden h ». Preuve : src/itsdangerous/signer.py:122.
-- **q003** (fact) : attendu sha1, hashlib.sha1, _lazy_sha1 ; obtenu « return t.cast(bytes, self.digest_method(self.salt + secret_key).digest()) ». Preuve : src/itsdangerous/signer.py:114.
+- **q001** (fact) : attendu HMACAlgorithm ; obtenu « Signer uses the lazily‑loaded SHA‑1 algorithm (the _lazy_sha1 implementation) as ». Preuve : src/itsdangerous/signer.py:170.
+- **q002** (fact) : attendu django-concat ; obtenu « Signer supports key derivation methods such as concat, django-concat, hmac, or n ». Preuve : src/itsdangerous/signer.py:122.
+- **q003** (fact) : attendu sha1, hashlib.sha1, _lazy_sha1 ; obtenu « The default digest method of Signer is SHA-1. ». Preuve : src/itsdangerous/signer.py:114.
 
 Les erreurs observées sont surtout des réponses trop générales sur des détails de contrôle (ordre des boucles, condition de compression) et des citations qui pointent au bon fichier mais à une plage trop large. Le vérificateur élimine les affirmations non étayées, mais ne peut pas inventer le détail manquant.
 
 ## 8. Limites
 
-Les dépôts sont petits (moins de 50 fichiers) et les modèles gratuits plus faibles que les modèles payants : les chiffres ne se généralisent pas à de grands projets. Le ciblage de 16 fonctions et 10 modules par dépôt peut manquer le symbole recherché. tree-sitter couvre uniquement Python ; la résolution d'appels reste conservative et les appels dynamiques sont ignorés. Les métriques lexicales pénalisent les paraphrases correctes. Enfin, sans clés API, le fournisseur `mock` est extractif et sert uniquement de test de bout en bout.
+Les dépôts sont petits (moins de 50 fichiers) et les modèles gratuits plus faibles que les modèles payants : les chiffres ne se généralisent pas à de grands projets. Le ciblage de 16 fonctions et 10 modules par dépôt peut manquer le symbole recherché. tree-sitter couvre uniquement Python ; la résolution d'appels reste conservative et les appels dynamiques sont ignorés. Les métriques lexicales pénalisent les paraphrases correctes. Enfin, le fournisseur `mock` est réservé aux tests et n'a pas été utilisé pour ces résultats.
 
 ## 9. Reproduction
 

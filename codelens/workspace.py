@@ -13,12 +13,25 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
 from codelens.config import Config
+from codelens.security import redact
 
 Progress = Callable[[str, float], None]
+GIT_TIMEOUT = 180
+
+# Only ordinary HTTPS GitHub repositories are accepted. This keeps the GUI/CLI
+# source picker from becoming an arbitrary git-URL or local-path fetcher.
+_GITHUB_RE = re.compile(
+    r"^https://github\.com/(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+?)(?:\.git)?/?$",
+    re.IGNORECASE,
+)
+_BRANCH_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 
 
 def _noop_progress(message: str, fraction: float) -> None:
@@ -54,6 +67,132 @@ def assert_real_providers(config: Config) -> None:
         )
 
 
+def parse_github_url(value: str) -> tuple[str, str]:
+    """Return ``(owner, repo)`` for a normal HTTPS GitHub repository URL."""
+
+    raw = str(value or "").strip()
+    if not raw:
+        raise ValueError("Paste a GitHub URL such as https://github.com/owner/repo")
+    if raw.lower().startswith("github.com/"):
+        raw = "https://" + raw
+    match = _GITHUB_RE.match(raw)
+    if not match:
+        raise ValueError(
+            "Use an HTTPS GitHub URL such as https://github.com/owner/repo"
+        )
+    owner = match.group("owner")
+    repo = match.group("repo")
+    if owner in {".", ".."} or repo in {".", ".."}:
+        raise ValueError("Invalid GitHub repository name")
+    return owner, repo
+
+
+def clone_github_repo(
+    url: str,
+    config: Config,
+    *,
+    branch: str | None = None,
+    reclone: bool = False,
+    progress: Progress | None = None,
+) -> Path:
+    """Clone a public GitHub repository under ``CODELENS_DATA_DIR/github``.
+
+    An existing clone is reused by default so a second run does not download the
+    repository again. ``reclone`` explicitly replaces that local copy.
+    """
+
+    progress = progress or _noop_progress
+    owner, repo = parse_github_url(url)
+    branch = str(branch or "").strip() or None
+    if branch and (not _BRANCH_RE.fullmatch(branch) or branch.startswith("-")):
+        raise ValueError("Branch names may only contain letters, digits, _, ., / and -")
+
+    target = (
+        Path(config.data_dir).expanduser().resolve()
+        / "github"
+        / f"{owner}__{repo}"
+    )
+    if branch:
+        target = target.with_name(target.name + "__" + branch.replace("/", "_"))
+
+    if reclone and target.exists():
+        shutil.rmtree(target)
+    if target.is_dir() and (target / ".git").exists():
+        progress(f"Using existing clone: {owner}/{repo}", 1.0)
+        return target
+    if target.exists():
+        raise ValueError(
+            f"{target} already exists and is not a CodeLens clone; choose another "
+            "repository or enable Refresh clone"
+        )
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    command = ["git", "clone", "--quiet", "--depth", "1"]
+    if branch:
+        command += ["--branch", branch]
+    command += [f"https://github.com/{owner}/{repo}.git", str(target)]
+    progress(f"Cloning {owner}/{repo}", 0.0)
+    try:
+        subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(
+            redact(f"git clone failed for {owner}/{repo}: {exc.stderr.strip()}")
+        ) from exc
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise RuntimeError(f"git clone timed out for {owner}/{repo}") from exc
+    progress(f"Cloned {owner}/{repo}", 1.0)
+    return target
+
+
+def github_ref(repo: Path, requested: str | None = None) -> str | None:
+    """Return the requested branch, or the branch checked out in a clone."""
+
+    requested = str(requested or "").strip()
+    if requested:
+        return requested
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if proc.returncode != 0:
+        return None
+    value = proc.stdout.strip()
+    return value if value and value != "HEAD" else None
+
+
+def prepare_source(
+    source: str | Path,
+    config: Config,
+    *,
+    from_github: bool = False,
+    branch: str | None = None,
+    reclone: bool = False,
+    progress: Progress | None = None,
+) -> Path:
+    """Resolve a local folder or clone a GitHub URL into a local source path."""
+
+    if from_github:
+        return clone_github_repo(
+            str(source), config, branch=branch, reclone=reclone, progress=progress
+        )
+    path = Path(source).expanduser().resolve()
+    if not path.is_dir():
+        raise FileNotFoundError(f"Repository directory does not exist: {path}")
+    return path
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -86,13 +225,22 @@ def run_workspace(
     use_verifier: bool = True,
     config_name: str = "full",
     question: str | None = None,
+    source_url: str | None = None,
+    source_ref: str | None = None,
     allow_mock: bool = False,
     progress: Progress | None = None,
+    verify_batch_size: int = 1,
+    fast: bool = False,
 ) -> dict[str, Any]:
     """Run the full local pipeline and write all artifacts under ``out``.
 
     ``progress`` receives a short message and a fraction in ``[0, 1]`` so a CLI
     or GUI can show live movement during the slow, rate-limited LLM stages.
+    ``source_url`` and ``source_ref`` record GitHub provenance so citations can
+    link back to the repository the user actually analysed. ``verify_batch_size``
+    groups claims from several docs into one verification request; it is a local
+    speed optimisation and is never used by the frozen evaluation. ``fast=True``
+    uses the batched documenter (same 30 units, eight LLM calls).
     """
 
     progress = progress or _noop_progress
@@ -109,6 +257,7 @@ def run_workspace(
     out.mkdir(parents=True, exist_ok=True)
 
     from codelens.agent.explore import ExplorationAgent
+    from codelens.agent.fastdocs import FastExplorationAgent
     from codelens.docs.render import render_site
     from codelens.graph.store import GraphStore
     from codelens.graph.visualize import render_graph
@@ -127,7 +276,6 @@ def run_workspace(
 
     llm = LLMClient(config, stage="workspace")
     stats_before = llm.stats()
-    agent = ExplorationAgent(store, llm, config)
 
     def doc_progress(done: int, total: int, node: dict[str, Any]) -> None:
         name = str(node.get("qualname") or node.get("name") or node.get("id", "unit"))
@@ -136,12 +284,23 @@ def run_workspace(
             0.10 + 0.60 * done / max(total, 1),
         )
 
-    docs = agent.document_repo(
-        use_graph=use_graph,
-        use_exploration=use_exploration,
-        config_name=config_name,
-        on_unit=doc_progress,
-    )
+    if fast:
+        agent: Any = FastExplorationAgent(store, llm, config)
+        docs = agent.document_repo_fast(
+            use_graph=use_graph,
+            use_exploration=use_exploration,
+            config_name=config_name,
+            on_unit=doc_progress,
+        )
+        verify_batch_size = 10 if verify_batch_size <= 1 else verify_batch_size
+    else:
+        agent = ExplorationAgent(store, llm, config)
+        docs = agent.document_repo(
+            use_graph=use_graph,
+            use_exploration=use_exploration,
+            config_name=config_name,
+            on_unit=doc_progress,
+        )
     if use_verifier:
         def verify_progress(done: int, total: int, doc: Any) -> None:
             progress(
@@ -149,7 +308,9 @@ def run_workspace(
                 0.70 + 0.15 * done / max(total, 1),
             )
 
-        Verifier(store, llm).verify_all(docs, on_doc=verify_progress)
+        Verifier(
+            store, llm, snippet_chars=600 if fast else 2500
+        ).verify_all(docs, on_doc=verify_progress, batch_size=verify_batch_size)
 
     docs_path = out / "docs.json"
     _write_json(docs_path, {"docs": [doc.to_dict() for doc in docs]})
@@ -177,11 +338,13 @@ def run_workspace(
     metrics_path = out / "metrics.json"
     metrics: dict[str, Any] = {
         "repo_path": str(repo),
+        "source": {"url": source_url, "ref": source_ref},
         "providers": [list(entry) for entry in config.llm],
         "flags": {
             "graph": use_graph,
             "exploration": use_exploration,
             "verifier": use_verifier,
+            "fast": fast,
         },
         "config_name": config_name,
         "limits": {
@@ -201,6 +364,7 @@ def run_workspace(
     return {
         "out": str(out),
         "repo": str(repo),
+        "source": metrics["source"],
         "paths": {
             "graph": str(graph_path),
             "docs": str(docs_path),

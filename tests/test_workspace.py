@@ -31,6 +31,8 @@ def test_workspace_writes_all_outputs(tmp_path: Path, monkeypatch) -> None:
     quick = config.quick()
     assert quick.max_functions == 2 and quick.max_modules == 1
     assert quick.max_subsystems == 0
+    instant = config.instant()
+    assert instant.max_functions == 0 and instant.max_modules == 0
     assert config.max_functions == 16  # original is untouched
 
     out = tmp_path / "workspace"

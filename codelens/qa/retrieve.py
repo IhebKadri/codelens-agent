@@ -15,6 +15,13 @@ _TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 _K1 = 1.5
 _B = 0.75
 _SNIPPET_LINES = 25
+_CODE_SNIPPET_LINES = 60
+_STOPWORDS = {
+    "what", "which", "where", "when", "who", "why", "how", "does", "do",
+    "did", "the", "and", "for", "with", "from", "that", "this", "about",
+    "explain", "describe", "show", "give", "tell", "code", "function",
+    "class", "module", "method", "returns", "return", "used", "use",
+}
 
 
 def _tokens(text: str) -> list[str]:
@@ -182,3 +189,85 @@ def retrieve_chunks(
         {**chunks[index], "score": score}
         for score, index in selected[:limit]
     ]
+
+
+def retrieve_code_chunks(
+    store: Any, question: str, limit: int = 3
+) -> list[dict[str, Any]]:
+    """Find live graph symbols mentioned in a question and read their source.
+
+    This complements :func:`retrieve_chunks`: documentation may cover only a
+    subset of a repository, while the graph still knows every indexed symbol.
+    Evaluation calls do not use this function; the interactive UI does.
+    """
+
+    if limit <= 0:
+        return []
+    searcher = getattr(store, "search_symbols", None)
+    if not callable(searcher):
+        return []
+
+    terms = [
+        token for token in _tokens(question)
+        if len(token) > 2 and token not in _STOPWORDS
+    ][:6]
+    if not terms:
+        return []
+
+    chunks: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for term in terms:
+        try:
+            matches = searcher(term, limit=3)
+        except Exception:
+            continue
+        for attrs in matches or []:
+            if not isinstance(attrs, dict):
+                continue
+            node_id = str(attrs.get("id", "") or "")
+            if not node_id or node_id in seen:
+                continue
+            seen.add(node_id)
+            file_name = str(attrs.get("file", "") or "")
+            start = max(1, int(attrs.get("start_line", 1) or 1))
+            end = max(start, int(attrs.get("end_line", start) or start))
+            symbol = str(attrs.get("qualname") or attrs.get("name") or node_id)
+            reader = getattr(store, "read_symbol", None)
+            source = ""
+            if callable(reader):
+                try:
+                    source = str(reader(node_id, max_lines=_CODE_SNIPPET_LINES) or "")
+                except Exception:
+                    source = ""
+            if not source and file_name:
+                root = getattr(store, "repo_path", None)
+                if root is not None:
+                    try:
+                        lines = safe_read(root, file_name).splitlines()
+                        source = "\n".join(
+                            f"{number:4d}: {line}"
+                            for number, line in enumerate(
+                                lines[start - 1:end], start=start
+                            )
+                        )
+                    except (OSError, ValueError, TypeError):
+                        source = ""
+            if not source:
+                continue
+            chunks.append({
+                "doc_id": node_id,
+                "text": (
+                    f"Symbol: {symbol}\nKind: {attrs.get('kind', 'symbol')}\n"
+                    f"Source ({file_name}:{start}-{end}):\n{source}"
+                ),
+                "citations": [{
+                    "file": file_name,
+                    "start_line": start,
+                    "end_line": end,
+                    "symbol": symbol,
+                }],
+                "score": 0.0,
+            })
+            if len(chunks) >= limit:
+                return chunks
+    return chunks

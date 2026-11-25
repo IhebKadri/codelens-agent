@@ -31,3 +31,23 @@ free; a fresh run with a different model/chain is required to measure a new
 provider. This fits a conservative 1000 calls/day provider quota. If a probe
 (`python -m codelens.cli probe`) shows a lower quota, reduce `max_functions` in
 `codelens/eval/protocol.yaml` (and re-freeze the protocol as v1.1) before running.
+
+## Fast local Full (~2 minutes)
+
+The table above is the frozen evaluation and must not be changed. The
+interactive default is **fast Full** (`--fast` / the first UI preset): the same
+30 units, tools and per-claim verification, but the LLM work is grouped into
+eight requests:
+
+| Stage | Calls | Why |
+|---|---:|---|
+| batch exploration plan | 1 | all 30 units in one structured response |
+| batch documentation | 3 | 10 units per request |
+| batch verification | 3 | 10 docs per request, each claim judged separately |
+| optional question | 1 | unchanged QA path |
+
+At the default 5 RPM that is about 90 seconds of rate-limit floor plus latency.
+Raising the UI **Requests per minute** slider (`CODELENS_RPM`) shortens it
+further; rerunning the same repository is free from the disk cache. The
+thorough one-call-per-unit pipeline and the frozen evaluation remain available
+and unchanged (`batch_size=1`).

@@ -11,6 +11,7 @@ import argparse
 import json
 import runpy
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -124,7 +125,9 @@ def cmd_ask(args: argparse.Namespace, config: Config) -> None:
     store = _store(run)
     question = " ".join(args.question)
     llm = LLMClient(config, stage="qa")
-    answer = answer_question(llm, docs, store, question, "cli")
+    answer = answer_question(
+        llm, docs, store, question, "cli", use_code=bool(getattr(args, "code", False))
+    )
     print(answer.answer)
     for cit in answer.citations:
         print(f"  [{cit.file}:{cit.start_line}-{cit.end_line}]")
@@ -151,27 +154,61 @@ def cmd_eval(args: argparse.Namespace, config: Config) -> None:
 
 
 def cmd_local(args: argparse.Namespace, config: Config) -> None:
-    from codelens.workspace import run_workspace
+    _require_real_providers(config)
+    from codelens.workspace import github_ref, prepare_source, run_workspace
 
     question = " ".join(args.question) if args.question else None
-    if args.quick:
+    instant = bool(getattr(args, "instant", False))
+    fast = bool(getattr(args, "fast", False))
+    if instant:
+        config = config.instant()
+    elif args.quick:
         config = config.quick()
-    config_name = "quick" if args.quick and args.config_name == "full" else args.config_name
+    elif fast:
+        config = replace(config, max_claims_per_doc=2)
+    config_name = (
+        "instant" if instant and args.config_name == "full"
+        else "quick" if args.quick and args.config_name == "full"
+        else "fast" if fast and args.config_name == "full"
+        else args.config_name
+    )
 
     def cli_progress(message: str, fraction: float) -> None:
         print(f"[{fraction:>5.0%}] {message}", file=sys.stderr, flush=True)
 
     try:
+        source = (
+            args.github
+            if getattr(args, "github", None)
+            else Path(args.repo)
+        )
+        repo = prepare_source(
+            source,
+            config,
+            from_github=bool(getattr(args, "github", None)),
+            branch=getattr(args, "branch", None),
+            reclone=bool(getattr(args, "reclone", False)),
+            progress=cli_progress,
+        )
         result = run_workspace(
-            Path(args.repo),
+            repo,
             Path(args.out),
             config,
             use_graph=not args.no_graph,
-            use_exploration=not args.no_exploration,
-            use_verifier=not args.no_verifier,
+            use_exploration=not args.no_exploration and not instant,
+            use_verifier=not args.no_verifier and not instant,
             config_name=config_name,
             question=question,
+            source_url=getattr(args, "github", None),
+            source_ref=(
+                github_ref(repo, getattr(args, "branch", None))
+                if getattr(args, "github", None) else None
+            ),
             progress=cli_progress,
+            verify_batch_size=max(
+                1, int(getattr(args, "verify_batch", 10 if fast else 1) or 1)
+            ),
+            fast=fast,
         )
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
         raise SystemExit(redact(str(exc))) from exc
@@ -227,8 +264,15 @@ def cmd_reproduce(args: argparse.Namespace, config: Config) -> None:
     print(f"summary: {out / 'summary.json'}")
 
 
+def _default_prog() -> str:
+    """Show the installed command name in help text (codelens or clagent)."""
+
+    name = Path(sys.argv[0]).name
+    return name if name in {"codelens", "clagent"} else "codelens"
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="codelens", description=__doc__)
+    parser = argparse.ArgumentParser(prog=_default_prog(), description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("analyze", help="deterministic tree-sitter + NetworkX graph")
@@ -252,6 +296,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("ask", help="graph-and-docs grounded question answering")
     p.add_argument("--run", required=True)
+    p.add_argument(
+        "--code", action="store_true",
+        help="also retrieve live source symbols from the graph for this question",
+    )
     p.add_argument("question", nargs="+")
     p.set_defaults(func=cmd_ask)
 
@@ -270,18 +318,41 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_eval)
 
     p = sub.add_parser(
-        "local", help="run the full pipeline on one local Python repo into one output dir"
+        "run", aliases=["local"],
+        help="run the full pipeline on one local Python repo or GitHub URL",
     )
-    p.add_argument("--repo", required=True)
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--repo", help="local Python repository directory")
+    source.add_argument(
+        "--github", help="public GitHub URL, e.g. https://github.com/owner/repo"
+    )
+    p.add_argument("--branch", help="optional GitHub branch to clone")
+    p.add_argument(
+        "--reclone", action="store_true",
+        help="replace an existing GitHub clone before running",
+    )
     p.add_argument("--out", default="workspace")
     p.add_argument("--question", nargs="*", default=None)
     p.add_argument("--config-name", default="full")
     p.add_argument("--no-graph", action="store_true")
     p.add_argument("--no-exploration", action="store_true")
     p.add_argument("--no-verifier", action="store_true")
-    p.add_argument(
+    depth = p.add_mutually_exclusive_group()
+    depth.add_argument(
+        "--fast", action="store_true",
+        help="fast Full: same 30 units and tools, ~8 LLM calls (~2 min at 5 RPM)",
+    )
+    depth.add_argument(
+        "--instant", action="store_true",
+        help="fastest: graph + architecture page only (~2 LLM calls, plus one per question)",
+    )
+    depth.add_argument(
         "--quick", action="store_true",
         help="fast smoke run: 2 functions, 1 module, architecture only (~12 LLM calls)",
+    )
+    p.add_argument(
+        "--verify-batch", type=int, default=1, metavar="N",
+        help="verify claims from N docs per call (e.g. 4) to cut Full-run calls",
     )
     p.set_defaults(func=cmd_local)
 

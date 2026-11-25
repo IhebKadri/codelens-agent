@@ -561,6 +561,31 @@ class MockProvider(BaseProvider):
             }
         elif task == "write_doc":
             result = _write_doc(context)
+        elif task == "batch_explore_plan":
+            result = {
+                "plans": [
+                    {
+                        "id": str(item.get("id", "")),
+                        "tools": [
+                            {
+                                "name": "read_function",
+                                "argument": str(item.get("name", "")),
+                            }
+                        ],
+                    }
+                    for item in context.get("units", [])
+                    if isinstance(item, dict)
+                ]
+            }
+        elif task == "batch_write_doc":
+            docs = []
+            for item in context.get("units", []):
+                if not isinstance(item, dict):
+                    continue
+                doc = _write_doc(item)
+                doc["id"] = str(item.get("id", ""))
+                docs.append(doc)
+            result = {"docs": docs}
         elif task == "verify":
             result = _verify(context)
         elif task == "answer":

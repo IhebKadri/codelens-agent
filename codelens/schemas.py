@@ -68,6 +68,66 @@ SCHEMAS: dict[str, dict] = {
         },
         "required": ["summary", "claims"],
     },
+    # Interactive fast mode only. The frozen evaluation never uses these tasks.
+    "batch_explore_plan": {
+        "type": "object",
+        "properties": {
+            "plans": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "tools": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {"type": "string"},
+                                    "argument": {"type": "string"},
+                                },
+                                "required": ["name", "argument"],
+                            },
+                        },
+                    },
+                    "required": ["id", "tools"],
+                },
+            },
+        },
+        "required": ["plans"],
+    },
+    "batch_write_doc": {
+        "type": "object",
+        "properties": {
+            "docs": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "summary": {"type": "string"},
+                        "claims": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "text": {"type": "string"},
+                                    "kind": {
+                                        "type": "string",
+                                        "enum": ["purpose", "logic", "design", "behavior"],
+                                    },
+                                    "citations": {"type": "array", "items": CITATION},
+                                },
+                                "required": ["text", "kind", "citations"],
+                            },
+                        },
+                    },
+                    "required": ["id", "summary", "claims"],
+                },
+            },
+        },
+        "required": ["docs"],
+    },
     "verify": {
         "type": "object",
         "properties": {

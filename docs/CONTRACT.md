@@ -67,7 +67,7 @@ end_line, signature, docstring, qualname, repo`.
 
 ```python
 docs = ExplorationAgent(store, llm).document_repo(max_functions=..., max_modules=...)
-verified = Verifier(store, llm).verify_all(docs)   # mutates Claim.supported etc.
+verified = Verifier(store, llm).verify_all(docs, batch_size=1)  # mutates Claim.supported etc.
 changed = detect_changes(repo_path, since="HEAD~1")
 affected = store.changed_nodes(changed)
 ```
@@ -79,13 +79,18 @@ repo-relative `file` and inclusive 1-based `start_line`/`end_line`.
 
 `render_site(docs, store, out_dir)` writes Markdown pages and `mkdocs.yml`.
 `render_graph(store, out_html)` writes a pyvis page.
-`answer_question(llm, docs, store, question, qid)` returns a `QAAnswer`.
+`answer_question(llm, docs, store, question, qid, use_code=False)` returns a
+`QAAnswer`. With `use_code=True` (interactive UI and `codelens ask --code`) the
+retriever also reads live symbols from the graph and adds them as
+`source_chunks`; the default prompt used by the frozen evaluation is unchanged.
+`retrieve_chunks()` remains the BM25 retriever over generated documentation.
 
 ## Local workspace (`codelens/workspace.py`)
 
 ```python
 result = run_workspace(
-    repo, out, config.quick(), question=..., progress=lambda msg, pct: ...
+    repo, out, config.quick(), question=..., source_url=None, source_ref=None,
+    progress=lambda msg, pct: ..., verify_batch_size=4, fast=False,
 )
 ```
 
@@ -94,7 +99,30 @@ and `site/` under `out`, and returns their paths. The optional `progress`
 callback receives a message and a fraction in `[0, 1]`; the CLI prints it and
 the GUI renders a progress bar. `Config.quick()` reduces the run to 4 doc units
 (~12 LLM calls) and is only for local smoke tests, never for the frozen
-evaluation. `assert_real_providers()` rejects mock configurations and missing
-keys unless `allow_mock=True` is passed explicitly by tests. The Streamlit
-client (`codelens/ui/streamlit_app.py`) and `python -m codelens.cli local` both
-call this function; `codelens.cli ui` starts the browser client.
+evaluation. `Config.instant()` is the fastest local preset (graph + architecture
+only, ~2 calls). `fast=True` selects `FastExplorationAgent`, which keeps the same
+30 units but batches planning and writing into 4 calls; with 3 batched
+verification calls and one question that is ~8 calls total (~2 min at 5 RPM).
+`verify_batch_size` groups claims from N docs into one verification request;
+the frozen evaluation always uses 1. `assert_real_providers()`
+rejects mock configurations and missing keys unless `allow_mock=True` is passed
+explicitly by tests.
+
+Source preparation is shared by the CLI and GUI:
+
+```python
+repo = prepare_source(
+    source, config, from_github=False, branch=None, reclone=False,
+    progress=lambda msg, pct: ...,
+)
+```
+
+`from_github=True` accepts only `https://github.com/owner/repo` URLs and clones
+a shallow copy under `CODELENS_DATA_DIR/github/`; existing clones are reused
+unless `reclone=True`. `from_github=False` resolves a local directory.
+
+The Streamlit client (`codelens/ui/streamlit_app.py`) and
+`python -m codelens.cli local` (alias `run`) both call `run_workspace()`;
+`codelens.cli ui` starts the browser client. Installing the package with
+`pip install -e .` exposes `codelens` and `clagent` as interchangeable console
+commands.

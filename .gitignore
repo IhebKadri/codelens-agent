@@ -12,5 +12,6 @@ site/
 workspace/
 workspace_*/
 data/repos/
+data/github/
 data/graph_cache/
 *.egg-info/

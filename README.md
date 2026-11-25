@@ -17,17 +17,39 @@ global rate limiter. No local model is downloaded or run.
 ```bash
 python -m venv .venv
 # Windows
-.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\pip install -e .
 # Linux / macOS
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -e .
 ```
 
-Python 3.10+ is required (tested on 3.11).
+`pip install -e .` installs the dependencies from `requirements.txt` and creates
+two interchangeable commands: **`codelens`** and **`clagent`**. Python 3.10+ is
+required (tested on 3.11). You can also use `python -m codelens.cli` without
+installing the commands.
+
+## Installable commands
+
+After `pip install -e .`, `codelens` and `clagent` run the same CLI:
+
+```bash
+codelens --help
+clagent --help
+codelens ui                         # open the guided browser workspace
+clagent ui                          # identical alias
+codelens run --instant --repo path/to/repo       # fastest: ~2 LLM calls
+codelens run --quick --repo path/to/repo          # layered docs: ~12 LLM calls
+codelens run --quick --github https://github.com/owner/repo
+```
+
+`local` and `run` are aliases for the same one-shot pipeline command. `ui`
+starts a loopback-only Streamlit server at `http://127.0.0.1:8501`.
 
 ## One-command reproduction
 
 ```bash
 python -m codelens.cli reproduce
+# or, after installation:
+codelens reproduce
 ```
 
 This fetches the two pinned repositories, runs the frozen evaluation (full
@@ -61,8 +83,8 @@ failing.
 ## Before building: call budget
 
 ```bash
-python -m codelens.cli estimate     # no network, no API call
-python -m codelens.cli probe        # one real call per configured provider
+codelens estimate                   # no network, no API call
+codelens probe                      # one real call per configured provider
 ```
 
 The frozen budget is ~570 calls (627 with 10 % retry headroom) for all five
@@ -91,6 +113,7 @@ python -m codelens.cli analyze  --repo data/repos/itsdangerous --out runs/analys
 python -m codelens.cli document --repo data/repos/itsdangerous --out runs/manual
 python -m codelens.cli site     --run results/full --out site
 python -m codelens.cli ask      --run results/full "What is the default key derivation?"
+codelens ask --run results/full --code "Where is the signature verified?"
 python -m codelens.cli update   --run runs/manual --repo data/repos/itsdangerous --since HEAD~1
 python -m codelens.cli eval     --out results --runs full no_graph
 python -m pytest -q
@@ -98,55 +121,78 @@ python -m pytest -q
 
 ## Local workspace and GUI
 
-Run the whole pipeline on any local Python repository into one output directory:
+Run the whole pipeline on a local Python repository or a public GitHub URL into
+one output directory:
 
 ```bash
-python -m codelens.cli local --repo path/to/repo --out workspace \
+codelens run --repo path/to/repo --out workspace \
     --question "What does Signer.unsign do?"
+
+codelens run --github https://github.com/owner/repo --out workspace \
+    --question "What does this package do?"
 ```
+
+An optional `--branch main` selects a branch, and `--reclone` replaces an
+existing local clone under `data/github/`. The GitHub picker accepts ordinary
+HTTPS `https://github.com/owner/repo` URLs only.
 
 This writes `workspace/graph.json`, `workspace/docs.json`,
 `workspace/metrics.json`, `workspace/answer.json` (when a question is supplied),
 and `workspace/site/` with the MkDocs source and `graph.html`. Live progress is
 printed to stderr during the slow LLM stages.
 
-The default run documents 30 units, which is about 90 real LLM calls: at 10
-calls/minute that takes roughly 9 minutes. For a fast first test use:
+The default local run is **fast Full**: it still documents 16 functions, 10
+modules, 3 subsystems and the architecture page, uses the same graph tools and
+the same claim-level verifier, but batches the LLM work into about **8 calls**
+instead of 90. At the default 5 RPM that is roughly **2 minutes**.
 
 ```bash
-python -m codelens.cli local --quick --repo path/to/repo --out workspace_quick \
+codelens run --fast --repo path/to/repo --out workspace_fast \
     --question "What does Signer.unsign do?"
 ```
 
-`--quick` uses 2 functions, 1 module and the architecture page (~12 calls,
-usually 1–2 minutes). It never changes the frozen evaluation.
+The batches are: 1 plan call for all 30 units, 3 documentation calls (10 units
+each), 3 verification calls (10 units each), and 1 question. Every claim is
+still judged independently against the exact lines it cites. `--instant` builds
+only the graph and one architecture page (~2 calls), `--quick` covers 2 functions
+and 1 module (~12 calls), and plain `codelens run` keeps the thorough
+one-unit-per-call pipeline (~90 calls). None of these change the frozen
+evaluation, which always uses one call per unit and per document.
 
-For a browser client:
+The UI exposes a requests-per-minute control (default 5). Cached prompts cost no
+network call or quota, so rerunning the same repository is effectively free.
+
+For the browser workspace:
 
 ```bash
-python -m codelens.cli ui
+codelens ui
+# or: clagent ui / python -m codelens.cli ui
 ```
 
-Then open `http://127.0.0.1:8501`. The GUI lets you type a repository path and
-an output directory, choose pipeline flags, ask an optional question, and watch
-a progress bar during the run. **Quick run is enabled by default**; uncheck it
-for the full 30-unit run.
+Then open `http://127.0.0.1:8501`. Everything happens on one guided page:
 
-When the run finishes, the results appear inline in the same page with four
-tabs:
+1. **Choose the code** — paste a local folder or a GitHub URL, optionally add a
+   question and choose where results are saved
+2. **Choose the depth** — Fast Full (~8 calls, ~2 min) is selected by default;
+   Instant, Quick, thorough Full and the pipeline flags (including requests per
+   minute) are available in an expander
+3. **Run CodeLens** — watch cloning and each LLM stage in the progress area
+4. **Results** — read documentation, the interactive graph and answers inline,
+   then download a single ZIP containing the whole run
 
-- **Documentation** — filter the generated units, read summaries, claims,
-  verifier verdicts and code citations
-- **Graph** — the interactive Pyvis graph embedded directly in the UI
-- **Ask / answers** — query this run and see citations without leaving the page
-- **Files** — inspect call counts and download every generated artifact
+An "Open an earlier run" expander at the bottom reopens previous runs on the
+same page, so no manual file browsing is needed. The **Ask / answers** tab
+accepts any question: it searches both the generated documentation and the live
+code graph, so symbols that were outside the documentation subset can still be
+found. Each new question is one LLM call; repeated prompts are served from the
+disk cache. When the source was a GitHub URL, citation labels link to that
+repository and branch; local runs show plain `file:lines` labels. Earlier graphs
+are offered as downloads; only graphs generated in the current browser session
+are embedded as live HTML. API keys can be entered in the sidebar and are
+applied only while a call is running, then removed from the process environment.
 
-The **Browse** tab opens any earlier run with documentation and QA views; its
-graph HTML is download-only because it was not generated in the current browser
-session. API keys can be entered in the sidebar and are applied only while a
-call is running, then removed from the process environment.
-
-Both `local` and `ui` require real provider keys and reject `mock/mock-v1`.
+Both `run`/`local` and `ui` require real provider keys and reject
+`mock/mock-v1`.
 
 ## Security and cost controls
 
@@ -188,7 +234,9 @@ scoring rules) was not changed by these controls.
 `report/report.pdf` (four pages, French) and `report/report.md` are generated
 from `results/summary.json`. Sections: problem and users, related work
 (including DeepWiki), architecture diagram, datasets, baselines, results,
-ablations, failure analysis, limitations.
+ablations, failure analysis, limitations. When real keys are used the report
+states that the offline mock provider was not used; an explicit caveat is added
+only for offline mock runs.
 
 ## Layout
 
@@ -198,5 +246,6 @@ codelens/eval/  frozen protocol, questions, metrics, fetcher, evaluation runner
 scripts/        call estimator and free-tier quota probe
 report/         generated French report (PDF + Markdown)
 tests/          unit and smoke tests
-docs/           internal interface contract and call-budget notes
+docs/           contract, call-budget notes and French teacher explanation
+pyproject.toml  installable codelens / clagent console commands
 ```

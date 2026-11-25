@@ -72,6 +72,28 @@ def document_prompt(
     )
 
 
+def batch_plan_prompt(units: list[dict[str, Any]], repo: str) -> str:
+    """One planning request for every documentation unit (interactive fast mode)."""
+
+    return build_prompt(
+        "batch_explore_plan",
+        "For every unit id choose at most two tools from its available_tools and "
+        "give a concrete argument. Return exactly one plan object per unit, in order.",
+        {"repo": repo, "units": units},
+    )
+
+
+def batch_doc_prompt(units: list[dict[str, Any]], repo: str) -> str:
+    """One writing request covering several units (interactive fast mode)."""
+
+    return build_prompt(
+        "batch_write_doc",
+        "Write one documentation object per unit id. Use only the supplied source. "
+        "Keep each claim short and cite the exact file and line range from that unit's citation.",
+        {"repo": repo, "units": units},
+    )
+
+
 def verify_prompt(claims: list[dict[str, Any]], snippets: dict[str, str]) -> str:
     return build_prompt(
         "verify",

@@ -159,6 +159,23 @@ class Config:
             max_claims_per_doc=2,
         )
 
+    def instant(self) -> "Config":
+        """Return the fastest useful copy: graph plus one architecture page.
+
+        Combined with ``use_exploration=False`` and ``use_verifier=False`` this
+        costs about one LLM call (plus one per question), while interactive QA
+        still reads live symbols from the deterministic graph. Evaluation and
+        reporting never use this mode.
+        """
+
+        return replace(
+            self,
+            max_functions=0,
+            max_modules=0,
+            max_subsystems=0,
+            max_claims_per_doc=1,
+        )
+
     @classmethod
     def from_env(cls, dotenv: str | Path = ".env") -> "Config":
         """Build a Config from ``os.environ`` plus an optional dotenv file."""

@@ -46,6 +46,12 @@ def build_markdown(results_dir: str | Path, report_dir: str | Path) -> Path:
     chain = summary.get("llm_chain", [])
     chain_text = json.dumps(chain, default=str).lower()
     offline = bool(chain) and "mock" in chain_text and "gemini" not in chain_text and "groq" not in chain_text
+    mock_limit = (
+        "Enfin, sans clés API, le fournisseur `mock` est extractif et sert uniquement "
+        "de test de bout en bout."
+        if offline else
+        "Enfin, le fournisseur `mock` est réservé aux tests et n'a pas été utilisé pour ces résultats."
+    )
 
     lines: list[str] = []
     add = lines.append
@@ -176,8 +182,7 @@ def build_markdown(results_dir: str | Path, report_dir: str | Path) -> Path:
         "Le ciblage de 16 fonctions et 10 modules par dépôt peut manquer le symbole recherché. "
         "tree-sitter couvre uniquement Python ; la résolution d'appels reste conservative et "
         "les appels dynamiques sont ignorés. Les métriques lexicales pénalisent les paraphrases "
-        "correctes. Enfin, sans clés API, le fournisseur `mock` est extractif et sert uniquement "
-        "de test de bout en bout.")
+        "correctes. " + mock_limit)
     add("")
     add("## 9. Reproduction")
     add("")

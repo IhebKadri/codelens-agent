@@ -300,12 +300,36 @@ def _render_graph_inline(
         )
         component_html(raw, height=760, scrolling=True)
 
-    st.download_button(
-        "Download graph.html",
-        data=graph_file.read_bytes(),
-        file_name="graph.html",
-        key=f"{key_prefix}::graph_dl::{run_dir.resolve()}::{graph_file.name}",
+    graph_json = (
+        Path(paths["graph"])
+        if paths and paths.get("graph")
+        else Path(run_dir) / "graph.json"
     )
+
+    left, right = st.columns([1, 1])
+    with left:
+        st.download_button(
+            "Download graph.html",
+            data=graph_file.read_bytes(),
+            file_name="graph.html",
+            key=f"{key_prefix}::graph_dl::{run_dir.resolve()}::{graph_file.name}",
+        )
+    if graph_json.is_file():
+        with right:
+            if st.button(
+                "Regenerate graph",
+                key=f"{key_prefix}::graph_regen::{run_dir.resolve()}",
+                help="Rebuild this page from the saved graph.json. No LLM calls.",
+            ):
+                try:
+                    from codelens.graph.store import GraphStore
+                    from codelens.graph.visualize import render_graph
+
+                    render_graph(GraphStore.load(graph_json), graph_file)
+                except (OSError, ValueError) as exc:
+                    st.error(f"Could not regenerate the graph: {exc}")
+                else:
+                    st.rerun()
 
 
 def _render_docs_inline(

@@ -19,12 +19,18 @@ from typing import Any, Callable
 
 from codelens.agent.explore import FILE_TOOLS, GRAPH_TOOLS, ExplorationAgent
 from codelens.agent.prompts import batch_doc_prompt, batch_plan_prompt
+from codelens.llm.batching import generate_in_chunks
 from codelens.models import Citation, Claim, DocUnit
 from codelens.schemas import SCHEMAS
 
-_SOURCE_CHARS = 2400
+# Free tiers cap tokens per request (Groq's default is 8,000). These budgets
+# keep a ten-unit batch inside that ceiling; generate_in_chunks splits further
+# if a provider still rejects a request.
+_SOURCE_CHARS = 900
 _DOC_BATCH = 10
-_TOOL_CHARS = 600
+_TOOL_CHARS = 250
+_DOC_MAX_TOKENS = 2048
+_PLAN_MAX_TOKENS = 1024
 
 
 class FastExplorationAgent(ExplorationAgent):
@@ -110,14 +116,32 @@ class FastExplorationAgent(ExplorationAgent):
             )
 
         if use_exploration:
-            response = self.llm.generate(
-                batch_plan_prompt(prepared, self.repo),
+            plan_responses = generate_in_chunks(
+                self.llm,
+                prepared,
+                lambda group: batch_plan_prompt(
+                    [
+                        {
+                            "id": unit["id"],
+                            "name": unit["name"],
+                            "kind": unit["kind"],
+                            "source": unit["source"],
+                            "available_tools": unit["available_tools"],
+                        }
+                        for unit in group
+                    ],
+                    self.repo,
+                ),
                 schema=SCHEMAS["batch_explore_plan"],
                 stage="exploration",
                 tag="fast-plan",
+                max_tokens=_PLAN_MAX_TOKENS,
+                start_size=len(prepared),
             )
             plans: dict[str, list[dict[str, Any]]] = {}
-            if isinstance(response, dict):
+            for _group, response in plan_responses:
+                if not isinstance(response, dict):
+                    continue
                 for plan in response.get("plans", []):
                     if isinstance(plan, dict):
                         plans[str(plan.get("id", ""))] = plan.get("tools", [])
@@ -141,14 +165,16 @@ class FastExplorationAgent(ExplorationAgent):
         total = len(prepared)
         size = max(1, int(doc_batch))
         max_claims = int(getattr(self.config, "max_claims_per_doc", 4) or 4)
-        for start in range(0, total, size):
-            group = prepared[start : start + size]
-            response = self.llm.generate(
-                batch_doc_prompt(group, self.repo),
-                schema=SCHEMAS["batch_write_doc"],
-                stage="documentation",
-                tag=f"fast-docs-{start // size + 1}",
-            )
+        for group, response in generate_in_chunks(
+            self.llm,
+            prepared,
+            lambda g: batch_doc_prompt(g, self.repo),
+            schema=SCHEMAS["batch_write_doc"],
+            stage="documentation",
+            tag="fast-docs",
+            max_tokens=_DOC_MAX_TOKENS,
+            start_size=size,
+        ):
             written: dict[str, dict[str, Any]] = {}
             if isinstance(response, dict):
                 for index, item in enumerate(response.get("docs", [])):

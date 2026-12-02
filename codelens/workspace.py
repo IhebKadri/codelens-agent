@@ -308,9 +308,13 @@ def run_workspace(
                 0.70 + 0.15 * done / max(total, 1),
             )
 
-        Verifier(
-            store, llm, snippet_chars=600 if fast else 2500
-        ).verify_all(docs, on_doc=verify_progress, batch_size=verify_batch_size)
+        verifier = Verifier(store, llm, snippet_chars=300 if fast else 2500)
+        verifier.verify_all(
+            docs,
+            on_doc=verify_progress,
+            batch_size=verify_batch_size,
+            max_tokens=2048 if fast else 1024,
+        )
 
     docs_path = out / "docs.json"
     _write_json(docs_path, {"docs": [doc.to_dict() for doc in docs]})

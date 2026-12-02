@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from codelens.agent.prompts import verify_prompt
+from codelens.llm.batching import generate_in_chunks
 from codelens.models import Citation, DocUnit
 from codelens.paths import safe_read
 from codelens.schemas import SCHEMAS
@@ -95,28 +96,37 @@ class Verifier:
         )
         return self._apply(doc, self._results(response))
 
-    def verify_batch(self, docs: list[DocUnit]) -> list[DocUnit]:
-        """Check the claims of several docs in one request, verdict by verdict."""
+    def verify_batch(
+        self,
+        docs: list[DocUnit],
+        max_tokens: int = 2048,
+    ) -> list[DocUnit]:
+        """Check claims in one request, splitting if a provider rejects its size."""
 
-        claims: list[dict[str, Any]] = []
-        snippets: dict[str, str] = {}
-        for doc in docs:
-            for claim in doc.claims:
-                claims.append(claim.to_dict())
-                snippets[claim.id] = (
-                    self._snippet(claim.citations[0]) if claim.citations else ""
-                )
-        if not claims:
-            return docs
-        response = self.llm.generate(
-            verify_prompt(claims, snippets),
+        def prompt_for(group: list[DocUnit]) -> str:
+            claims: list[dict[str, Any]] = []
+            snippets: dict[str, str] = {}
+            for doc in group:
+                for claim in doc.claims:
+                    claims.append(claim.to_dict())
+                    snippets[claim.id] = (
+                        self._snippet(claim.citations[0]) if claim.citations else ""
+                    )
+            return verify_prompt(claims, snippets)
+
+        for group, response in generate_in_chunks(
+            self.llm,
+            docs,
+            prompt_for,
             schema=SCHEMAS["verify"],
             stage="verification",
             tag="batch:" + ",".join(doc.id for doc in docs[:2]),
-        )
-        results = self._results(response)
-        for doc in docs:
-            self._apply(doc, results)
+            max_tokens=max_tokens,
+            start_size=len(docs),
+        ):
+            results = self._results(response)
+            for doc in group:
+                self._apply(doc, results)
         return docs
 
     def verify_all(
@@ -124,6 +134,7 @@ class Verifier:
         docs: list[DocUnit],
         on_doc: Callable[[int, int, DocUnit], None] | None = None,
         batch_size: int = 1,
+        max_tokens: int = 1024,
     ) -> list[DocUnit]:
         """Verify ``docs`` in order, optionally grouping them into fewer calls."""
 
@@ -137,7 +148,7 @@ class Verifier:
 
         for start in range(0, len(docs), size):
             group = docs[start : start + size]
-            self.verify_batch(group)
+            self.verify_batch(group, max_tokens=max_tokens)
             if on_doc is not None:
                 for offset, doc in enumerate(group, start=1):
                     on_doc(start + offset, len(docs), doc)

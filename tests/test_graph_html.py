@@ -1,4 +1,4 @@
-"""The graph page is a readable hierarchy, not a force-directed hairball."""
+"""The graph page is a structured node-link graph, not a floating hairball."""
 
 from __future__ import annotations
 
@@ -65,17 +65,31 @@ def _graph() -> nx.DiGraph:
     return graph
 
 
-def test_graph_html_nests_symbols_under_their_file(tmp_path) -> None:
+def test_graph_html_draws_architecture_and_detail_nodes(tmp_path) -> None:
     out = tmp_path / "graph.html"
     render_graph(_Store(_graph()), out)
     text = out.read_text(encoding="utf-8")
 
-    assert "<details class='file'" in text
-    assert "Signer" in text and "def sign(self, value)" in text
-    assert "calls" in text and "Signer.sign" in text
-    # Hierarchy: the file card contains the module, which contains the class.
-    file_body = text.split("class='file-body'", 1)[1]
-    assert file_body.index("Signer") < file_body.index("main")
+    assert "class='graph arch'" in text
+    assert "class='graph detail'" in text
+    assert "class='node file'" in text
+    assert "class='node class'" in text
+    assert "class='node function'" in text
+    assert "data-id='function:app.Signer.sign'" in text
+    assert "def main()" in text
+    assert "calls" in text
+
+
+def test_graph_html_has_containment_and_relation_edges(tmp_path) -> None:
+    out = tmp_path / "graph.html"
+    render_graph(_Store(_graph()), out)
+    text = out.read_text(encoding="utf-8")
+
+    assert "class='edge contains'" in text
+    assert "data-source='file:app.py'" in text
+    assert "data-target='module:app.py'" in text
+    assert "class='edge calls'" in text
+    assert "marker-end='url(#arrow-calls-" in text
 
 
 def test_graph_html_is_self_contained(tmp_path) -> None:
@@ -85,4 +99,12 @@ def test_graph_html_is_self_contained(tmp_path) -> None:
 
     assert "vis-network" not in text
     assert "cdn" not in text.lower()
-    assert "--function" in text  # CSS variables replace pyvis physics styling
+    assert 'data-edge="calls"' in text
+    assert "hide-calls" in text
+
+
+def test_empty_graph_still_renders(tmp_path) -> None:
+    out = tmp_path / "graph.html"
+    render_graph(_Store(nx.DiGraph()), out)
+    assert out.is_file()
+    assert "class='graph arch'" in out.read_text(encoding="utf-8")

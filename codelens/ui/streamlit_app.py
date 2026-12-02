@@ -295,8 +295,9 @@ def _render_graph_inline(
         from streamlit.components.v1 import html as component_html
 
         st.caption(
-            "Hierarchical code map — files contain modules, which contain "
-            "classes and functions. Use the filter box or expand a card."
+            "Node-link code graph — the overview shows package dependencies; "
+            "each package expands into files, modules, classes and functions. "
+            "Hover a node for details, or switch on calls and imports."
         )
         component_html(raw, height=760, scrolling=True)
 
@@ -557,7 +558,7 @@ def _render_results_workspace(
             ("Graph snapshot", "graph"),
             ("MkDocs config", "site"),
             ("Documentation home", "site_index"),
-            ("Hierarchical graph", "graph_html"),
+            ("Code graph", "graph_html"),
         ):
             value = paths.get(key) or (run_dir / f"{key}.json")
             path = Path(value)

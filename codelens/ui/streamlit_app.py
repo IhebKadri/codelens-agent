@@ -328,7 +328,7 @@ def _render_docs_inline(
         if str(doc.kind or "other") not in selected_kinds:
             continue
         haystack = " ".join(
-            str(doc.name or ""), str(doc.summary or ""), str(doc.text or "")
+            [str(doc.name or ""), str(doc.summary or ""), str(doc.text or "")]
         ).lower()
         if needle and needle not in haystack:
             continue

@@ -289,7 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-verifier", action="store_true")
     p.set_defaults(func=cmd_document)
 
-    p = sub.add_parser("site", help="MkDocs site + pyvis graph")
+    p = sub.add_parser("site", help="MkDocs site + hierarchical graph")
     p.add_argument("--run", required=True)
     p.add_argument("--out", default="site")
     p.set_defaults(func=cmd_site)

@@ -78,7 +78,9 @@ repo-relative `file` and inclusive 1-based `start_line`/`end_line`.
 ## Interfaces
 
 `render_site(docs, store, out_dir)` writes Markdown pages and `mkdocs.yml`.
-`render_graph(store, out_html)` writes a pyvis page.
+`render_graph(store, out_html)` writes a self-contained hierarchical HTML page
+(file → module → class → function, with calls/imports/inheritance labelled on
+each symbol).
 `answer_question(llm, docs, store, question, qid, use_code=False)` returns a
 `QAAnswer`. With `use_code=True` (interactive UI and `codelens ask --code`) the
 retriever also reads live symbols from the graph and adds them as

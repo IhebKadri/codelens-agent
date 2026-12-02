@@ -18,7 +18,7 @@ flowchart TD
     B -->|graphe de fichiers, classes,<br/>appels, imports, héritage| C[2. Agent d'exploration<br/>outils: lire, références,<br/>appelants, appelés, chemin]
     C -->|docs par fonction → module →<br/>sous-système → architecture| D[3. Vérificateur<br/>une affirmation = une citation<br/>code → confirmé / réécrit / rejeté]
     D --> E[4. Mises à jour incrémentales<br/>git diff + dépendants]
-    E --> F[Site MkDocs · graphe Pyvis · QA]
+    E --> F[Site MkDocs · graphe hiérarchique · QA]
     C -.->|LLM unique + cache + failover| G[Gemini / Groq]
     D -.-> G
     F -.-> G

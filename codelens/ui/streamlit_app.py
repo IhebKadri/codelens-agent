@@ -294,7 +294,10 @@ def _render_graph_inline(
     else:
         from streamlit.components.v1 import html as component_html
 
-        st.caption("Interactive Pyvis graph — drag nodes, zoom and hover for details.")
+        st.caption(
+            "Hierarchical code map — files contain modules, which contain "
+            "classes and functions. Use the filter box or expand a card."
+        )
         component_html(raw, height=760, scrolling=True)
 
     st.download_button(
@@ -530,7 +533,7 @@ def _render_results_workspace(
             ("Graph snapshot", "graph"),
             ("MkDocs config", "site"),
             ("Documentation home", "site_index"),
-            ("Interactive graph", "graph_html"),
+            ("Hierarchical graph", "graph_html"),
         ):
             value = paths.get(key) or (run_dir / f"{key}.json")
             path = Path(value)

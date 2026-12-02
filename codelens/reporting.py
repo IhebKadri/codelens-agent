@@ -13,7 +13,7 @@ flowchart TD
     B -->|graphe de fichiers, classes,<br/>appels, imports, héritage| C[2. Agent d'exploration<br/>outils: lire, références,<br/>appelants, appelés, chemin]
     C -->|docs par fonction → module →<br/>sous-système → architecture| D[3. Vérificateur<br/>une affirmation = une citation<br/>code → confirmé / réécrit / rejeté]
     D --> E[4. Mises à jour incrémentales<br/>git diff + dépendants]
-    E --> F[Site MkDocs · graphe Pyvis · QA]
+    E --> F[Site MkDocs · graphe hiérarchique · QA]
     C -.->|LLM unique + cache + failover| G[Gemini / Groq]
     D -.-> G
     F -.-> G
@@ -248,7 +248,7 @@ def build_pdf(markdown: str, report_dir: str | Path) -> Path | None:
         "Diagramme : depot -> analyse tree-sitter/NetworkX -> agent (lire, references, "
         "appelants, appels, chemin) -> documentation fonction/module/sous-systeme/architecture "
         "-> verificateur (confirmer/reecrire/rejeter) -> mises a jour git diff -> "
-        "MkDocs/Pyvis/QA. Routeur LLM unique : Gemini/Groq avec cache, backoff et limiteur."
+        "MkDocs/graphe hierarchique/QA. Routeur LLM unique : Gemini/Groq avec cache, backoff et limiteur."
     )
 
     def build_group(indices: list[int], compact: bool, trim: float) -> list[Any]:

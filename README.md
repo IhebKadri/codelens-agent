@@ -3,8 +3,8 @@
 An agentic code-comprehension system for Python repositories. It builds a
 deterministic AST knowledge graph, writes layered documentation with an
 LLM-driven exploration agent, verifies every claim against cited code, supports
-git-diff incremental updates, and exposes a MkDocs site, a Pyvis graph and a
-grounded question-answering interface.
+git-diff incremental updates, and exposes a MkDocs site, a hierarchical code
+graph and a grounded question-answering interface.
 
 This is a university project on agentic and generative AI. It is **not** a
 single LLM call and **not** a chunk-and-summarize pipeline: every stage below is
@@ -53,8 +53,8 @@ codelens reproduce
 ```
 
 This fetches the two pinned repositories, runs the frozen evaluation (full
-system, naive baseline and three ablations), builds the MkDocs site and Pyvis
-graph, and regenerates the four-page French report in `report/report.pdf` and
+system, naive baseline and three ablations), builds the MkDocs site and
+hierarchical graph, and regenerates the four-page French report in `report/report.pdf` and
 `report/report.md`. Everything is written under `results/`.
 
 Real providers are the default. With no API keys configured the command fails

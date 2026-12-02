@@ -1,44 +1,41 @@
-"""Render the code graph as a structured but genuinely graphical node-link page.
+"""Render the code graph as one interactive, expandable node-link canvas.
 
-Two coordinated views keep a real repository readable:
+The repository is a single graph. A synthetic root holds one node per package;
+packages hold files, files hold modules, and modules hold classes and functions.
+Every node lives in one SVG canvas. Clicking a branch node expands or collapses
+its children, the tidy tree is laid out again, and the canvas can be panned,
+zoomed, searched, expanded or collapsed as a whole.
 
-* an **architecture graph** where each package is a node and imports/calls/
-  inheritance between packages are curved, weighted edges;
-* **hierarchical graphs** per package where files are roots, modules sit below
-  them, and classes/functions branch out as connected nodes.
-
-Everything is deterministic: positions are computed from the ``CONTAINS`` tree,
-so there is no physics engine and no floating hairball. The output is one
-self-contained HTML file with inline SVG, CSS and JavaScript.
+The output is deterministic and self-contained: layout runs in the page with
+plain JavaScript, and there is no CDN, physics engine or external asset.
 """
 
 from __future__ import annotations
 
 import html
+import json
 import math
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-MAX_NODES = 900
-MAX_LINKS = 6
-
-NODE_W = 204
-NODE_H = 36
-X_STEP = 262
-Y_STEP = 48
-PACK_WIDTH = 3400
-PACK_GAP_X = 96
-PACK_GAP_Y = 82
-PACK_PAD = 34
+NODE_W = 236
+NODE_H = 40
+X_STEP = 292
+Y_STEP = 54
+MAX_LINKS = 8
 
 KIND_COLOR = {
+    "repo": "#0f172a",
+    "package": "#7c3aed",
     "file": "#64748b",
     "module": "#d97706",
     "class": "#16a34a",
     "function": "#2563eb",
 }
 KIND_FILL = {
+    "repo": "#0f172a",
+    "package": "#f5f3ff",
     "file": "#f8fafc",
     "module": "#fffbeb",
     "class": "#f0fdf4",
@@ -51,10 +48,10 @@ EDGE_COLOR = {
     "INHERITS": "#16a34a",
 }
 PALETTE = [
+    "#7c3aed",
     "#2563eb",
     "#16a34a",
     "#d97706",
-    "#9333ea",
     "#dc2626",
     "#0891b2",
     "#ca8a04",
@@ -94,10 +91,20 @@ def _short_id(node_id: str) -> str:
 
 
 def _display_name(node_id: str, attrs: dict[str, Any]) -> str:
-    kind = _kind_of(attrs)
-    if kind == "file":
-        return str(attrs.get("file") or attrs.get("name") or _short_id(node_id))
-    return str(attrs.get("name") or attrs.get("qualname") or _short_id(node_id))
+    for key in ("qualname", "name", "file"):
+        value = str(attrs.get(key) or "").strip()
+        if value:
+            return value
+    return _short_id(node_id)
+
+
+def _file_name(attrs: dict[str, Any]) -> str:
+    return str(attrs.get("file") or "").replace("\\", "/")
+
+
+def _basename(value: Any) -> str:
+    text = str(value or "").replace("\\", "/").rstrip("/")
+    return text.rsplit("/", 1)[-1] if text else ""
 
 
 def _group_key(file_path: Any) -> str:
@@ -115,511 +122,285 @@ def _slug(value: str) -> str:
     return "-".join(part for part in out.split("-") if part)[:60] or "root"
 
 
+def _sort_key(nodes: dict[str, dict[str, Any]], node_id: str) -> tuple[Any, ...]:
+    attrs = nodes.get(node_id, {})
+    return (
+        int(attrs.get("start_line", 0) or 0),
+        str(attrs.get("name", "")),
+        node_id,
+    )
+
+
 # ---------------------------------------------------------------------------
-# graph organisation
+# graph model handed to the page
 
 
-def _organise(graph: Any) -> dict[str, Any]:
-    nodes = {str(node_id): dict(attrs or {}) for node_id, attrs in graph.nodes(data=True)}
+def _build_model(graph: Any, repo_name: str) -> dict[str, Any]:
+    """Turn the NetworkX graph into one renderable tree plus relation edges."""
+
+    raw: dict[str, dict[str, Any]] = {
+        str(node_id): dict(attrs or {}) for node_id, attrs in graph.nodes(data=True)
+    }
     children: dict[str, list[str]] = defaultdict(list)
     parents: dict[str, str] = {}
     outgoing: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
     incoming: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    relation_edges: list[dict[str, str]] = []
 
     for source, target, attrs in graph.edges(data=True):
         source, target = str(source), str(target)
-        kind = _edge_kind(attrs or {})
-        if source not in nodes or target not in nodes:
+        if source not in raw or target not in raw:
             continue
+        kind = _edge_kind(attrs or {})
         if kind == "CONTAINS":
-            children[source].append(target)
+            if target in parents or source == target:
+                continue
             parents[target] = source
+            children[source].append(target)
+            continue
+        if not kind:
             continue
         outgoing[source][kind].append(target)
         incoming[target][kind].append(source)
-
-    def sort_key(node_id: str) -> tuple[Any, ...]:
-        attrs = nodes.get(node_id, {})
-        return (
-            int(attrs.get("start_line", 0) or 0),
-            str(attrs.get("name", "")),
-            node_id,
-        )
+        relation_edges.append({"source": source, "target": target, "kind": kind})
 
     for ids in children.values():
-        ids.sort(key=sort_key)
+        ids.sort(key=lambda node_id: _sort_key(raw, node_id))
+    for kinds in outgoing.values():
+        for ids in kinds.values():
+            ids.sort(key=lambda node_id: _sort_key(raw, node_id))
+    relation_edges.sort(
+        key=lambda edge: (edge["kind"], edge["source"], edge["target"])
+    )
 
-    roots = [
-        node_id
-        for node_id, attrs in nodes.items()
-        if _kind_of(attrs) == "file" and node_id not in parents
-    ]
-    roots.sort(key=sort_key)
+    roots = [node_id for node_id in raw if node_id not in parents]
+    roots.sort(key=lambda node_id: _sort_key(raw, node_id))
 
-    counts: Counter[str] = Counter(_kind_of(attrs) for attrs in nodes.values())
-    return {
-        "nodes": nodes,
-        "children": children,
-        "parents": parents,
-        "outgoing": outgoing,
-        "incoming": incoming,
-        "roots": roots,
-        "counts": dict(counts),
-    }
+    package_of: dict[str, str] = {}
+    package_members: dict[str, list[str]] = defaultdict(list)
+    package_roots: dict[str, list[str]] = defaultdict(list)
+    package_files: dict[str, set[str]] = defaultdict(set)
+    package_symbols: Counter[str] = Counter()
 
+    def attach(node_id: str, group: str) -> None:
+        if node_id in package_of:
+            return
+        package_of[node_id] = group
+        package_members[group].append(node_id)
+        attrs = raw.get(node_id, {})
+        file_name = _file_name(attrs)
+        if file_name:
+            package_files[group].add(file_name)
+        package_symbols[group] += 1
+        for child in children.get(node_id, []):
+            attach(child, group)
 
-# ---------------------------------------------------------------------------
-# hierarchical node-link layout (one tree per file)
+    for root in roots:
+        attrs = raw.get(root, {})
+        file_path = _file_name(attrs)
+        if _kind_of(attrs) == "file":
+            file_path = file_path or str(attrs.get("name") or root)
+        attach(root, _group_key(file_path))
 
+    # Defensive fallback for malformed graphs (cycles or dangling CONTAINS).
+    for node_id, attrs in raw.items():
+        if node_id in package_of:
+            continue
+        file_path = _file_name(attrs)
+        if _kind_of(attrs) == "file":
+            file_path = file_path or str(attrs.get("name") or node_id)
+        attach(node_id, _group_key(file_path))
 
-def _symbol_children(node_id: str, data: dict[str, Any]) -> list[str]:
-    return [
-        child
-        for child in data["children"].get(node_id, [])
-        if _kind_of(data["nodes"].get(child, {})) in ("module", "class", "function")
-    ]
-
-
-def _layout_tree(root: str, data: dict[str, Any]) -> dict[str, Any]:
-    """Lay a file tree out left-to-right with tidy vertical leaf slots."""
-
-    positions: dict[str, tuple[float, float]] = {}
-    cursor = [0]
-    active: set[str] = set()
-
-    def place(node_id: str, depth: int) -> float:
-        if node_id in active:  # defensive: never loop on a malformed tree
-            return float(cursor[0]) * Y_STEP
-        active.add(node_id)
-        kids = _symbol_children(node_id, data)
-        if not kids:
-            y = cursor[0] * Y_STEP
-            cursor[0] += 1
-        else:
-            ys = [place(child, depth + 1) for child in kids]
-            y = (min(ys) + max(ys)) / 2
-        positions[node_id] = (depth * X_STEP, y)
-        active.discard(node_id)
-        return y
-
-    place(root, 0)
-    width = max((x for x, _ in positions.values()), default=0) + NODE_W
-    height = max((y for _, y in positions.values()), default=0) + NODE_H
-    return {"root": root, "positions": positions, "width": width, "height": height}
-
-
-def _pack_trees(trees: list[dict[str, Any]], max_width: int = PACK_WIDTH) -> dict[str, Any]:
-    """Shelf-pack file trees, preserving graph space around every tree."""
-
-    rows: list[list[dict[str, Any]]] = []
-    current: list[dict[str, Any]] = []
-    current_width = 0
-    for tree in trees:
-        width = tree["width"]
-        if current and current_width + PACK_GAP_X + width > max_width:
-            rows.append(current)
-            current = []
-            current_width = 0
-        if current:
-            current_width += PACK_GAP_X
-        current.append(tree)
-        current_width += width
-    if current:
-        rows.append(current)
-
-    placements: list[tuple[dict[str, Any], float, float]] = []
-    y = PACK_PAD
-    canvas_width = 0
-    for row in rows:
-        row_height = max(tree["height"] for tree in row)
-        x = PACK_PAD
-        for tree in row:
-            placements.append((tree, x, y))
-            x += tree["width"] + PACK_GAP_X
-        canvas_width = max(canvas_width, x - PACK_GAP_X + PACK_PAD)
-        y += row_height + PACK_GAP_Y
-    return {
-        "placements": placements,
-        "width": max(canvas_width, PACK_PAD * 2),
-        "height": max(y - PACK_GAP_Y + PACK_PAD, PACK_PAD * 2),
-    }
-
-
-# ---------------------------------------------------------------------------
-# SVG primitives
-
-
-def _markers(uid: str) -> str:
-    parts = []
-    for kind, color in (
-        ("calls", EDGE_COLOR["CALLS"]),
-        ("imports", EDGE_COLOR["IMPORTS"]),
-        ("inherits", EDGE_COLOR["INHERITS"]),
-    ):
-        parts.append(
-            f"<marker id='arrow-{kind}-{uid}' viewBox='0 0 10 10' refX='9' refY='5' "
-            f"markerWidth='6' markerHeight='6' orient='auto-start-reverse'>"
-            f"<path d='M0,0 L10,5 L0,10 z' fill='{color}'/></marker>"
+    for group, members in package_members.items():
+        package_roots[group] = sorted(
+            (node_id for node_id in members if node_id not in parents),
+            key=lambda node_id: _sort_key(raw, node_id),
         )
-    return "<defs>" + "".join(parts) + "</defs>"
 
-
-def _box_edge(
-    cx: float,
-    cy: float,
-    tx: float,
-    ty: float,
-    half_w: float = NODE_W / 2 + 2,
-    half_h: float = NODE_H / 2 + 2,
-) -> tuple[float, float]:
-    dx, dy = tx - cx, ty - cy
-    if dx == 0 and dy == 0:
-        return cx, cy
-    scales = []
-    if dx:
-        scales.append(half_w / abs(dx))
-    if dy:
-        scales.append(half_h / abs(dy))
-    scale = min(scales) if scales else 0.0
-    return cx + dx * scale, cy + dy * scale
-
-
-def _curve(x1: float, y1: float, x2: float, y2: float, bow: float) -> str:
-    dx, dy = x2 - x1, y2 - y1
-    length = math.hypot(dx, dy) or 1.0
-    nx, ny = -dy / length, dx / length
-    c1x, c1y = x1 + dx * 0.25 + nx * bow, y1 + dy * 0.25 + ny * bow
-    c2x, c2y = x1 + dx * 0.75 + nx * bow, y1 + dy * 0.75 + ny * bow
-    return (
-        f"M{x1:.1f},{y1:.1f} C{c1x:.1f},{c1y:.1f} "
-        f"{c2x:.1f},{c2y:.1f} {x2:.1f},{y2:.1f}"
+    groups = sorted(
+        package_members,
+        key=lambda name: (name == "(root)", name.lower()),
     )
+    used_ids: set[str] = set()
+    package_ids: dict[str, str] = {}
+    for index, group in enumerate(groups):
+        package_id = f"package:{_slug(group)}"
+        if package_id in used_ids:
+            package_id = f"{package_id}-{index}"
+        used_ids.add(package_id)
+        package_ids[group] = package_id
 
+    root_id = "repository:root"
+    while root_id in raw or root_id in package_ids.values():
+        root_id += "-root"
+    used_ids.add(root_id)
 
-def _contains_path(parent: tuple[float, float], child: tuple[float, float]) -> str:
-    px, py = parent
-    cx, cy = child
-    sx, sy = px + NODE_W, py + NODE_H / 2
-    tx, ty = cx, cy + NODE_H / 2
-    mid = (sx + tx) / 2
-    return (
-        f"M{sx:.1f},{sy:.1f} C{mid:.1f},{sy:.1f} "
-        f"{mid:.1f},{ty:.1f} {tx:.1f},{ty:.1f}"
-    )
+    def group_package(node_id: str) -> str:
+        return package_ids[package_of[node_id]]
 
-
-def _relation_path(
-    source: tuple[float, float], target: tuple[float, float], bow: float
-) -> str:
-    sx, sy = source[0] + NODE_W / 2, source[1] + NODE_H / 2
-    tx, ty = target[0] + NODE_W / 2, target[1] + NODE_H / 2
-    x1, y1 = _box_edge(sx, sy, tx, ty)
-    x2, y2 = _box_edge(tx, ty, sx, sy)
-    return _curve(x1, y1, x2, y2, bow)
-
-
-def _node_html(
-    node_id: str,
-    data: dict[str, Any],
-    position: tuple[float, float],
-    group_id: str | None = None,
-) -> str:
-    attrs = data["nodes"].get(node_id, {})
-    kind = _kind_of(attrs)
-    name = _short(_display_name(node_id, attrs), 29)
-    full_name = _display_name(node_id, attrs)
-    qualname = str(attrs.get("qualname") or full_name)
-    file_name = str(attrs.get("file") or "")
-    lines = f"{attrs.get('start_line', '?')}-{attrs.get('end_line', '?')}"
-    signature = str(attrs.get("signature") or "").strip()
-    docstring = str(attrs.get("docstring") or "").strip().splitlines()
-    doc = docstring[0] if docstring else ""
-
-    out = data["outgoing"].get(node_id, {})
-    inc = data["incoming"].get(node_id, {})
-
-    def names(ids: list[str], limit: int = MAX_LINKS) -> str:
+    def relation_names(node_id: str, direction: str, kind: str) -> list[str]:
+        source = outgoing if direction == "out" else incoming
+        ids = source.get(node_id, {}).get(kind, [])
         values: list[str] = []
         seen: set[str] = set()
         for target in ids:
-            label = _display_name(target, data["nodes"].get(target, {}))
+            label = _display_name(target, raw.get(target, {}))
             if label in seen:
                 continue
             seen.add(label)
             values.append(label)
-            if len(values) >= limit:
+            if len(values) >= MAX_LINKS:
                 break
-        if len(ids) > len(values):
-            values.append(f"+{len(ids) - len(values)}")
-        return ", ".join(values)
+        return values
 
-    calls = names(out.get("CALLS", []))
-    imports = names(out.get("IMPORTS", []))
-    extends = names(out.get("INHERITS", []))
-    called_by = names(inc.get("CALLS", []), 4)
-    search = " ".join(
-        [full_name, qualname, file_name, signature, doc, calls, imports, extends]
-    ).lower()
+    def relation_total(node_id: str, direction: str, kind: str) -> int:
+        source = outgoing if direction == "out" else incoming
+        return len(source.get(node_id, {}).get(kind, []))
 
-    x, y = position
-    title = f"{qualname} · {kind}\n{file_name}:{lines}"
-    if signature:
-        title += f"\n{signature}"
-    if doc:
-        title += f"\n{doc}"
-    tooltip = (
-        f"<title>{_esc(title)}</title>"
-        if title
-        else ""
-    )
-    return (
-        f"<g class='node {_esc(kind)}' data-id='{_esc(node_id)}' "
-        f"data-kind='{_esc(kind)}' data-name='{_esc(qualname)}' "
-        f"data-loc='{_esc(file_name)}:{_esc(lines)}' "
-        f"data-sig='{_esc(_short(signature, 180))}' "
-        f"data-doc='{_esc(_short(doc, 220))}' "
-        f"data-calls='{_esc(calls)}' data-imports='{_esc(imports)}' "
-        f"data-extends='{_esc(extends)}' data-calledby='{_esc(called_by)}' "
-        f"data-search='{_esc(search)}' transform='translate({x:.1f},{y:.1f})'>"
-        f"{tooltip}<rect class='box' width='{NODE_W}' height='{NODE_H}' rx='7'/>"
-        f"<rect class='stripe' width='4' height='{NODE_H}' rx='2' "
-        f"fill='{KIND_COLOR.get(kind, '#64748b')}'/>"
-        f"<text class='nm' x='12' y='23'>{_esc(name)}</text>"
-        f"</g>"
-    )
+    nodes: list[dict[str, Any]] = []
+    counts: Counter[str] = Counter(_kind_of(attrs) for attrs in raw.values())
 
+    if raw:
+        nodes.append(
+            {
+                "id": root_id,
+                "kind": "repo",
+                "name": repo_name,
+                "label": repo_name,
+                "qualname": repo_name,
+                "file": "",
+                "lines": "",
+                "signature": "",
+                "doc": "",
+                "children": [package_ids[group] for group in groups],
+                "parent": None,
+                "package": None,
+                "color": KIND_COLOR["repo"],
+                "fill": KIND_FILL["repo"],
+                "search": repo_name.lower(),
+                "meta": {
+                    "packages": len(groups),
+                    "files": counts.get("file", 0),
+                    "symbols": sum(counts.values()),
+                },
+            }
+        )
 
-# ---------------------------------------------------------------------------
-# detail graph for one package
+    for group in groups:
+        package_id = package_ids[group]
+        member_ids = package_roots.get(group, [])
+        package_label = "root" if group == "(root)" else group
+        nodes.append(
+            {
+                "id": package_id,
+                "kind": "package",
+                "name": package_label,
+                "label": package_label,
+                "qualname": package_label,
+                "file": "",
+                "lines": "",
+                "signature": "",
+                "doc": "",
+                "children": member_ids,
+                "parent": root_id if raw else None,
+                "package": package_id,
+                "color": PALETTE[len(nodes) % len(PALETTE)],
+                "fill": KIND_FILL["package"],
+                "search": f"{group} package".lower(),
+                "meta": {
+                    "files": len(package_files[group]),
+                    "symbols": package_symbols[group],
+                },
+            }
+        )
 
+    for node_id, attrs in raw.items():
+        kind = _kind_of(attrs) or "symbol"
+        file_name = _file_name(attrs)
+        name = str(attrs.get("name") or _short_id(node_id))
+        qualname = str(attrs.get("qualname") or name)
+        start = attrs.get("start_line", "?")
+        end = attrs.get("end_line", "?")
+        lines = f"{start}-{end}" if start != "?" or end != "?" else ""
+        signature = _short(str(attrs.get("signature") or "").strip(), 220)
+        doc = _short(str(attrs.get("docstring") or "").strip(), 280)
+        calls = relation_names(node_id, "out", "CALLS")
+        imports = relation_names(node_id, "out", "IMPORTS")
+        inherits = relation_names(node_id, "out", "INHERITS")
+        called_by = relation_names(node_id, "in", "CALLS")
+        relation_bits = " ".join(calls + imports + inherits + called_by)
+        label = _basename(file_name) if kind == "file" else name
+        search = " ".join(
+            [label, qualname, file_name, signature, doc, relation_bits, kind]
+        ).lower()
+        nodes.append(
+            {
+                "id": node_id,
+                "kind": kind,
+                "name": name,
+                "label": label or name,
+                "qualname": qualname,
+                "file": file_name,
+                "lines": lines,
+                "signature": signature,
+                "doc": doc,
+                "children": children.get(node_id, []),
+                "parent": (
+                    group_package(node_id)
+                    if node_id not in parents
+                    else parents[node_id]
+                ),
+                "package": group_package(node_id),
+                "color": KIND_COLOR.get(kind, "#64748b"),
+                "fill": KIND_FILL.get(kind, "#f8fafc"),
+                "search": search,
+                "calls": calls,
+                "imports": imports,
+                "inherits": inherits,
+                "called_by": called_by,
+                "calls_total": relation_total(node_id, "out", "CALLS"),
+                "imports_total": relation_total(node_id, "out", "IMPORTS"),
+                "inherits_total": relation_total(node_id, "out", "INHERITS"),
+                "called_by_total": relation_total(node_id, "in", "CALLS"),
+            }
+        )
 
-def _detail_svg(
-    group: str,
-    file_roots: list[str],
-    data: dict[str, Any],
-    group_color: str,
-    uid: str,
-    budget: list[int],
-) -> tuple[str, int, int]:
-    trees = []
-    for root in file_roots:
-        if budget[0] > MAX_NODES:
-            break
-        tree = _layout_tree(root, data)
-        budget[0] += len(tree["positions"])
-        trees.append(tree)
-    packed = _pack_trees(trees)
-
-    edges: list[str] = []
-    nodes: list[str] = []
-    positions_by_id: dict[str, tuple[float, float]] = {}
-
-    for tree, ox, oy in packed["placements"]:
-        offsets = {
-            node_id: (ox + x, oy + y)
-            for node_id, (x, y) in tree["positions"].items()
+    edge_counts = Counter(edge["kind"] for edge in relation_edges)
+    package_aggregate: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
+    for edge in relation_edges:
+        source_package = group_package(edge["source"])
+        target_package = group_package(edge["target"])
+        if source_package != target_package:
+            package_aggregate[(source_package, target_package)][edge["kind"]] += 1
+    package_edges = [
+        {
+            "source": source_package,
+            "target": target_package,
+            "calls": kinds.get("CALLS", 0),
+            "imports": kinds.get("IMPORTS", 0),
+            "inherits": kinds.get("INHERITS", 0),
+            "total": sum(kinds.values()),
         }
-        positions_by_id.update(offsets)
-
-        cluster_w = tree["width"] + 26
-        cluster_h = tree["height"] + 26
-        edges.append(
-            f"<rect class='cluster' x='{ox - 13:.1f}' y='{oy - 13:.1f}' "
-            f"width='{cluster_w:.1f}' height='{cluster_h:.1f}' rx='12' "
-            f"stroke='{group_color}'/>"
-        )
-
-        for node_id, (x, y) in tree["positions"].items():
-            for child in _symbol_children(node_id, data):
-                if child not in tree["positions"]:
-                    continue
-                edges.append(
-                    f"<path class='edge contains' data-source='{_esc(node_id)}' "
-                    f"data-target='{_esc(child)}' "
-                    f"d='{_contains_path((ox + x, oy + y), (ox + tree['positions'][child][0], oy + tree['positions'][child][1]))}'/>"
-                )
-
-    # Calls, imports and inheritance inside this package.
-    bow = 22.0
-    for source, kinds in data["outgoing"].items():
-        if source not in positions_by_id:
-            continue
-        for kind in ("CALLS", "IMPORTS", "INHERITS"):
-            for target in kinds.get(kind, []):
-                if target not in positions_by_id or target == source:
-                    continue
-                cls = kind.lower()
-                marker = f" marker-end='url(#arrow-{cls}-{uid})'"
-                edges.append(
-                    f"<path class='edge {cls}' data-source='{_esc(source)}' "
-                    f"data-target='{_esc(target)}'{marker} "
-                    f"d='{_relation_path(positions_by_id[source], positions_by_id[target], bow)}'/>"
-                )
-        bow = -bow if bow > 0 else abs(bow) + 4
-
-    for node_id, position in positions_by_id.items():
-        nodes.append(_node_html(node_id, data, position, group))
-
-    svg = (
-        f"<svg class='graph detail' id='svg-{uid}' width='{packed['width']:.0f}' "
-        f"height='{packed['height']:.0f}' viewBox='0 0 {packed['width']:.0f} {packed['height']:.0f}' "
-        f"xmlns='http://www.w3.org/2000/svg'>{_markers(uid)}"
-        f"<g class='edges'>{''.join(edges)}</g>"
-        f"<g class='nodes'>{''.join(nodes)}</g></svg>"
-    )
-    return svg, int(packed["width"]), int(packed["height"])
-
-
-# ---------------------------------------------------------------------------
-# architecture graph (package-level)
-
-
-def _architecture_svg(data: dict[str, Any], group_colors: dict[str, str]) -> str:
-    nodes = data["nodes"]
-    roots = data["roots"]
-    groups: dict[str, dict[str, Any]] = defaultdict(
-        lambda: {"files": set(), "symbols": 0, "kinds": Counter(), "internal": Counter()}
-    )
-    node_unit: dict[str, str] = {}
-    for node_id, attrs in nodes.items():
-        file_name = str(attrs.get("file") or "")
-        unit = _group_key(file_name)
-        node_unit[node_id] = unit
-        info = groups[unit]
-        info["files"].add(file_name)
-        info["symbols"] += 1
-        info["kinds"][_kind_of(attrs)] += 1
-
-    # A flat repository would collapse to one node; fall back to files then.
-    if len(groups) <= 1:
-        groups.clear()
-        node_unit.clear()
-        for node_id, attrs in nodes.items():
-            unit = str(attrs.get("file") or _short_id(node_id))
-            node_unit[node_id] = unit
-            info = groups[unit]
-            info["files"].add(unit)
-            info["symbols"] += 1
-            info["kinds"][_kind_of(attrs)] += 1
-
-    # Keep the overview readable on very large repositories.
-    if len(groups) > 24:
-        ranked = sorted(groups, key=lambda key: groups[key]["symbols"], reverse=True)
-        keep = set(ranked[:23])
-        folded = defaultdict(
-            lambda: {"files": set(), "symbols": 0, "kinds": Counter(), "internal": Counter()}
-        )
-        for unit, info in groups.items():
-            target = unit if unit in keep else "other packages"
-            folded[target]["files"].update(info["files"])
-            folded[target]["symbols"] += info["symbols"]
-            folded[target]["kinds"].update(info["kinds"])
-        groups = folded
-        node_unit = {
-            node_id: (unit if unit in keep else "other packages")
-            for node_id, unit in node_unit.items()
-        }
-
-    aggregate: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
-    for source, kinds in data["outgoing"].items():
-        unit_a = node_unit.get(source)
-        if unit_a is None:
-            continue
-        for kind in ("CALLS", "IMPORTS", "INHERITS"):
-            for target in kinds.get(kind, []):
-                unit_b = node_unit.get(target)
-                if unit_b is None:
-                    continue
-                if unit_a == unit_b:
-                    groups[unit_a]["internal"][kind] += 1
-                    continue
-                aggregate[(unit_a, unit_b)][kind] += 1
-
-    units = sorted(groups, key=lambda key: (key == "other packages", key.lower()))
-    count = len(units)
-    symbol_counts = [max(1, groups[unit]["symbols"]) for unit in units]
-    radius = max(150.0, 34.0 * count + 30.0)
-    center_x = radius + 170.0
-    center_y = radius + 130.0
-    width = 2 * radius + 340
-    height = 2 * radius + 260
-
-    positions: dict[str, tuple[float, float]] = {}
-    radii: dict[str, float] = {}
-    for index, unit in enumerate(units):
-        symbols = symbol_counts[index]
-        radii[unit] = max(17.0, min(40.0, 15.0 + math.sqrt(symbols) * 2.4))
-        if count == 1:
-            positions[unit] = (center_x, center_y)
-        else:
-            angle = (2 * math.pi * index / count) - math.pi / 2
-            positions[unit] = (
-                center_x + radius * math.cos(angle),
-                center_y + radius * math.sin(angle),
-            )
-
-    edges: list[str] = []
-    for (unit_a, unit_b), kinds in sorted(aggregate.items()):
-        if unit_a not in positions or unit_b not in positions:
-            continue
-        x1, y1 = positions[unit_a]
-        x2, y2 = positions[unit_b]
-        r1, r2 = radii[unit_a], radii[unit_b]
-        dx, dy = x2 - x1, y2 - y1
-        length = math.hypot(dx, dy) or 1.0
-        sx, sy = x1 + dx / length * r1, y1 + dy / length * r1
-        tx, ty = x2 - dx / length * r2, y2 - dy / length * r2
-        weight = sum(kinds.values())
-        bow = (24.0 + min(54.0, weight * 4.0)) * (1 if unit_a < unit_b else -1)
-        if kinds.get("CALLS"):
-            kind, color = "calls", EDGE_COLOR["CALLS"]
-        elif kinds.get("IMPORTS"):
-            kind, color = "imports", EDGE_COLOR["IMPORTS"]
-        else:
-            kind, color = "inherits", EDGE_COLOR["INHERITS"]
-        detail = " · ".join(f"{name.lower()} {value}" for name, value in sorted(kinds.items()))
-        width_px = 1.1 + min(4.0, math.log2(weight + 1) * 1.1)
-        edges.append(
-            f"<path class='arch-edge {kind}' d='{_curve(sx, sy, tx, ty, bow)}' "
-            f"stroke='{color}' stroke-width='{width_px:.2f}' "
-            f"marker-end='url(#arrow-{kind}-arch)'>"
-            f"<title>{_esc(unit_a)} → {_esc(unit_b)}\n{_esc(detail)}</title></path>"
-        )
-
-    nodes_html: list[str] = []
-    for unit in units:
-        x, y = positions[unit]
-        r = radii[unit]
-        info = groups[unit]
-        color = group_colors.get(unit, "#64748b")
-        if unit == "other packages":
-            color = "#64748b"
-        anchor = "start" if x >= center_x else "end"
-        label_x = x + r + 8 if anchor == "start" else x - r - 8
-        internal = " · ".join(
-            f"{name.lower()} {value}" for name, value in sorted(info["internal"].items())
-        )
-        title = (
-            f"{unit}\n{len(info['files'])} files · {info['symbols']} symbols"
-            + (f"\ninternal: {internal}" if internal else "")
-        )
-        section_id = f"group-{_slug(unit)}"
-        nodes_html.append(
-            f"<g class='arch-node' data-group='{_esc(section_id)}'>"
-            f"<circle cx='{x:.1f}' cy='{y:.1f}' r='{r:.1f}' fill='{color}' "
-            f"fill-opacity='0.9' stroke='#fff' stroke-width='2'/>"
-            f"<text class='arch-count' x='{x:.1f}' y='{y + 4:.1f}'>{info['symbols']}</text>"
-            f"<text class='arch-label' x='{label_x:.1f}' y='{y + 4:.1f}' "
-            f"text-anchor='{anchor}' style='fill:{color}'>{_esc(_short(unit, 28))}</text>"
-            f"<title>{_esc(title)}</title></g>"
-        )
-
-    return (
-        f"<svg class='graph arch' width='{width:.0f}' height='{height:.0f}' "
-        f"viewBox='0 0 {width:.0f} {height:.0f}' xmlns='http://www.w3.org/2000/svg'>"
-        f"{_markers('arch')}<g class='arch-edges'>{''.join(edges)}</g>"
-        f"<g class='arch-nodes'>{''.join(nodes_html)}</g></svg>"
-    )
+        for (source_package, target_package), kinds in sorted(package_aggregate.items())
+    ]
+    return {
+        "repo": repo_name,
+        "root": root_id if raw else None,
+        "nodes": nodes,
+        "edges": relation_edges,
+        "package_edges": package_edges,
+        "stats": {
+            "files": counts.get("file", 0),
+            "modules": counts.get("module", 0),
+            "classes": counts.get("class", 0),
+            "functions": counts.get("function", 0),
+            "packages": len(groups),
+            "nodes": sum(counts.values()),
+            "calls": edge_counts.get("CALLS", 0),
+            "imports": edge_counts.get("IMPORTS", 0),
+            "inherits": edge_counts.get("INHERITS", 0),
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -628,293 +409,871 @@ def _architecture_svg(data: dict[str, Any], group_colors: dict[str, str]) -> str
 
 def _css() -> str:
     return """
-:root{--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--bg:#f8fafc;--card:#fff;
---function:#2563eb;--class:#16a34a;--module:#d97706;--file:#64748b;--calls:#2563eb;}
+:root{
+  --ink:#0f172a;--muted:#64748b;--line:#dbe3ef;--bg:#f6f8fb;--card:#fff;
+  --function:#2563eb;--class:#16a34a;--module:#d97706;--file:#64748b;
+  --package:#7c3aed;--calls:#2563eb;--imports:#d97706;--inherits:#16a34a;
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);
-font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-header{padding:18px 24px 14px;background:var(--card);border-bottom:1px solid var(--line);
-position:sticky;top:0;z-index:5;box-shadow:0 1px 8px rgba(15,23,42,.05)}
-h1{margin:0 0 5px;font-size:20px}
-p.lead{margin:0 0 12px;color:var(--muted);max-width:1100px}
-.stats{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 12px;color:var(--muted)}
-.stats b{color:var(--ink);font-size:17px}
-.controls{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
-input#filter{padding:7px 10px;border:1px solid var(--line);border-radius:7px;
-min-width:300px;font:inherit;background:#fff}
-.toggle{display:inline-flex;gap:5px;align-items:center;color:var(--muted);font-size:12px;
-background:#fff;border:1px solid var(--line);border-radius:999px;padding:4px 10px;cursor:pointer}
-.toggle input{accent-color:#2563eb}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;overflow:hidden;background:var(--bg);
+  color:var(--ink);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{flex:0 0 auto;padding:13px 20px 12px;background:var(--card);
+  border-bottom:1px solid var(--line);box-shadow:0 1px 8px rgba(15,23,42,.05);z-index:6}
+.top{display:flex;gap:20px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+h1{margin:0 0 3px;font-size:18px;letter-spacing:-.01em}
+p.lead{margin:0;color:var(--muted);max-width:820px;font-size:12px}
+.stats{display:flex;gap:15px;flex-wrap:wrap;align-items:center;color:var(--muted);
+  font-size:12px;padding-top:2px}
+.stats b{color:var(--ink);font-size:15px;margin-right:2px}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.search{position:relative;flex:1 1 280px;max-width:430px}
+.search input{width:100%;padding:7px 11px 7px 30px;border:1px solid var(--line);
+  border-radius:8px;font:inherit;background:#fff;color:var(--ink);outline:none}
+.search input:focus{border-color:#93c5fd;box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.search:before{content:"";position:absolute;left:10px;top:9px;width:10px;height:10px;
+  border:2px solid #94a3b8;border-radius:50%}
+.search:after{content:"";position:absolute;left:20px;top:19px;width:5px;height:2px;
+  background:#94a3b8;transform:rotate(45deg)}
+.buttons{display:inline-flex;gap:6px;flex-wrap:wrap}
+button{padding:6px 10px;border:1px solid var(--line);border-radius:7px;background:#fff;
+  color:#334155;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:#94a3b8;background:#f8fafc}
+button.primary{background:#0f172a;border-color:#0f172a;color:#fff}
+button.primary:hover{background:#1e293b}
+.toggles{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--muted);
+  font-size:12px}
+.toggle{display:inline-flex;gap:4px;align-items:center;background:#fff;border:1px solid var(--line);
+  border-radius:999px;padding:3px 9px;cursor:pointer;user-select:none}
+.toggle input{accent-color:#2563eb;margin:0}
 .toggle b{color:var(--ink);font-weight:600}
-.legend{display:inline-flex;gap:12px;align-items:center;flex-wrap:wrap;
-color:var(--muted);font-size:12px}
-.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
-main{padding:20px 24px 60px}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;
-padding:14px 16px 8px;margin-bottom:22px;overflow:hidden}
-.panel h2{font-size:15px;margin:0 0 2px}
-.panel p.note{margin:0 0 8px;color:var(--muted);font-size:12px}
-.graph-wrap{overflow:auto;max-height:78vh;border-top:1px solid #f1f5f9;padding-top:6px}
-svg.graph{display:block;background:#fff}
+.legend{display:inline-flex;gap:9px;align-items:center;flex-wrap:wrap;color:var(--muted);
+  font-size:11px;margin-left:auto}
+.legend span{white-space:nowrap}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:3px}
+main#stage{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;
+  background-color:#fbfcfe;
+  background-image:radial-gradient(#dbe3ef 1px,transparent 1px);
+  background-size:22px 22px}
+svg#graph{display:block;width:100%;height:100%;cursor:grab;touch-action:none;outline:none}
+svg#graph.dragging{cursor:grabbing}
 svg text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-pointer-events:none;user-select:none}
-.node .box{fill:#fff;stroke:#cbd5e1;stroke-width:1.1}
+  pointer-events:none;user-select:none}
+.package-frame{stroke-width:1.1;stroke-dasharray:5 5}
+.edge{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.edge.contains{stroke:#cbd5e1;stroke-width:1.35}
+.edge.calls{stroke:#2563eb;stroke-width:1.15;stroke-dasharray:5 3;opacity:.52}
+.edge.imports{stroke:#d97706;stroke-width:1.15;stroke-dasharray:2 3;opacity:.45}
+.edge.inherits{stroke:#16a34a;stroke-width:1.45;opacity:.62}
+.edge.package-link{stroke:#7c3aed;stroke-width:1.3;stroke-dasharray:7 5;opacity:.34}
+.edge.dim{opacity:.035!important}
+.edge.match{opacity:.95!important;stroke-width:2.2}
+.edge.hot{opacity:1!important;stroke-width:2.5}
+.node{cursor:pointer;outline:none}
+.node .box{fill:#fff;stroke:#c9d4e3;stroke-width:1.15;
+  filter:drop-shadow(0 1px 1px rgba(15,23,42,.06));transition:stroke .12s,stroke-width .12s}
+.node .stripe{border-radius:2px}
+.node.repo .box{stroke:#0f172a}
+.node.package .box{stroke:#c4b5fd;stroke-width:1.35}
 .node.file .box{fill:#f8fafc}
 .node.module .box{fill:#fffbeb}
 .node.class .box{fill:#f0fdf4}
 .node.function .box{fill:#eff6ff}
-.node .nm{font-size:11.5px;fill:#0f172a}
+.node .nm{font-size:11.5px;fill:#0f172a;font-weight:500}
+.node.repo .nm{fill:#fff;font-weight:600}
+.node .kind{font-size:8.5px;fill:#94a3b8;text-transform:uppercase;letter-spacing:.05em}
+.node .toggle-ring{fill:#fff;stroke:#cbd5e1;stroke-width:1.1}
+.node .toggle-mark{font-size:12px;fill:#475569;font-weight:700;text-anchor:middle}
+.node.expanded .toggle-ring{fill:#0f172a;stroke:#0f172a}
+.node.expanded .toggle-mark{fill:#fff}
 .node:hover .box{stroke:#0f172a;stroke-width:2}
-.node.dim{opacity:.14}
-.edge{fill:none;stroke-linecap:round}
-.edge.contains{stroke:#cbd5e1;stroke-width:1.35}
-.edge.calls{stroke:#2563eb;stroke-width:1.15;stroke-dasharray:5 3;opacity:.55}
-.edge.imports{stroke:#d97706;stroke-width:1.15;stroke-dasharray:2 3;opacity:.5}
-.edge.inherits{stroke:#16a34a;stroke-width:1.4;opacity:.6}
-.edge.dim{opacity:.05!important}
-.edge.hot{opacity:1!important;stroke-width:2.4}
-body.hide-calls .detail .edge.calls{display:none}
-body.hide-imports .detail .edge.imports{display:none}
-body.hide-inherits .detail .edge.inherits{display:none}
-.cluster{fill:#f8fafc;fill-opacity:.55;stroke-opacity:.16;stroke-width:1.2;stroke-dasharray:4 4}
-.arch-edge{fill:none;stroke-linecap:round;opacity:.5}
-.arch-edge:hover{opacity:1}
-.arch-node{cursor:pointer}
-.arch-node circle{transition:r .12s ease}
-.arch-node:hover circle{stroke:#0f172a;stroke-width:3}
-.arch-count{font-size:10.5px;fill:#fff;text-anchor:middle;font-weight:700}
-.arch-label{font-size:12px;font-weight:600}
-.group-head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;
-margin:26px 0 8px;padding:0 2px}
-.group-head h2{font-size:16px;margin:0}
-.group-head .muted{color:var(--muted);font-size:12px}
-.dot{display:inline-block;width:11px;height:11px;border-radius:50%;
-margin-right:6px;vertical-align:baseline}
-#tooltip{position:fixed;z-index:20;display:none;max-width:400px;background:#0f172a;
-color:#f8fafc;border-radius:9px;padding:9px 11px;font-size:12px;line-height:1.45;
-box-shadow:0 10px 26px rgba(15,23,42,.28);pointer-events:none}
-#tooltip .t-name{font-size:13px;font-weight:700;margin-bottom:2px}
-#tooltip .t-kind{color:#94a3b8;font-size:11px;margin-bottom:4px}
+.node.match .box{stroke:#f59e0b;stroke-width:2.5;
+  filter:drop-shadow(0 0 6px rgba(245,158,11,.55))}
+.node.selected .box{stroke:#2563eb;stroke-width:2.5}
+.node.dim{opacity:.13}
+#hint{position:absolute;left:14px;bottom:12px;background:rgba(255,255,255,.92);
+  border:1px solid var(--line);border-radius:8px;padding:5px 9px;color:var(--muted);
+  font-size:11px;pointer-events:none;box-shadow:0 2px 8px rgba(15,23,42,.06)}
+#status{color:var(--muted);font-size:11px;white-space:nowrap}
+#tooltip{position:fixed;z-index:30;display:none;max-width:410px;background:#0f172a;
+  color:#f8fafc;border-radius:9px;padding:9px 11px;font-size:12px;line-height:1.45;
+  box-shadow:0 12px 30px rgba(15,23,42,.32);pointer-events:none}
+#tooltip .t-name{font-size:13px;font-weight:700;margin-bottom:2px;word-break:break-word}
+#tooltip .t-kind{color:#94a3b8;font-size:10.5px;margin-bottom:4px;word-break:break-word}
 #tooltip .t-sig{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
-color:#bfdbfe;font-size:11px;margin-bottom:4px;white-space:pre-wrap;word-break:break-word}
-#tooltip .t-doc{color:#cbd5e1;margin-bottom:4px}
-#tooltip .t-rel{color:#93c5fd;font-size:11px}
+  color:#bfdbfe;font-size:10.5px;margin-bottom:4px;white-space:pre-wrap;word-break:break-word}
+#tooltip .t-doc{color:#cbd5e1;margin-bottom:4px;word-break:break-word}
+#tooltip .t-rel{color:#93c5fd;font-size:10.5px;margin-top:2px;word-break:break-word}
 #tooltip .t-rel span{color:#e2e8f0}
-@media(max-width:700px){input#filter{min-width:100%}.graph-wrap{max-height:70vh}}
+#empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  flex-direction:column;gap:6px;color:var(--muted);text-align:center;padding:24px}
+#empty b{color:var(--ink);font-size:15px}
+@media(max-width:760px){
+  header{padding:10px 12px}
+  .stats{gap:10px}
+  .legend{display:none}
+  .search{max-width:none}
+  #hint{display:none}
+}
 """.strip()
 
 
 def _js() -> str:
     return """
-const tip=document.getElementById('tooltip');
-function esc(value){return String(value||'').replace(/[&<>"']/g,
-  c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function tooltipHTML(node){
-  const d=node.dataset;
-  let html='<div class="t-name">'+esc(d.name)+'</div>'+
-    '<div class="t-kind">'+esc(d.kind)+' · '+esc(d.loc)+'</div>';
-  if(d.sig) html+='<div class="t-sig">'+esc(d.sig)+'</div>';
-  if(d.doc) html+='<div class="t-doc">'+esc(d.doc)+'</div>';
-  if(d.calls) html+='<div class="t-rel">calls <span>'+esc(d.calls)+'</span></div>';
-  if(d.calledby) html+='<div class="t-rel">called by <span>'+esc(d.calledby)+'</span></div>';
-  if(d.imports) html+='<div class="t-rel">imports <span>'+esc(d.imports)+'</span></div>';
-  if(d.extends) html+='<div class="t-rel">extends <span>'+esc(d.extends)+'</span></div>';
-  return html;
+(() => {
+'use strict';
+const model = JSON.parse(document.getElementById('graph-data').textContent);
+const svg = document.getElementById('graph');
+const viewport = document.getElementById('viewport');
+const stage = document.getElementById('stage');
+const tooltip = document.getElementById('tooltip');
+const empty = document.getElementById('empty');
+const hint = document.getElementById('hint');
+const status = document.getElementById('status');
+const search = document.getElementById('search');
+const rootId = model.root;
+const nodesById = new Map(model.nodes.map(node => [node.id, node]));
+const state = { tx: 0, ty: 0, scale: 1 };
+const edgeOn = { calls: false, imports: false, inherits: true, package: true };
+let expanded = new Set();
+let layout = null;
+let matches = new Set();
+let hovered = null;
+let hotEdges = [];
+let drag = null;
+let searchTimer = null;
+
+function clamp(value, low, high) {
+  return Math.max(low, Math.min(high, value));
 }
-let hovered=null, hotEdges=[];
-function clearHot(){
-  hotEdges.forEach(edge=>edge.classList.remove('hot'));
-  hotEdges=[];
+
+function esc(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g,
+    char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 }
-document.addEventListener('mousemove', event=>{
-  const node=event.target.closest && event.target.closest('.node');
-  if(node!==hovered){
-    clearHot();
-    hovered=node;
-    if(node){
-      const svg=node.closest('svg');
-      if(svg){
-        svg.querySelectorAll('.edge').forEach(edge=>{
-          if(edge.dataset.source===node.dataset.id ||
-             edge.dataset.target===node.dataset.id){
-            edge.classList.add('hot');
-            hotEdges.push(edge);
-          }
-        });
+
+function truncate(value, limit) {
+  const text = String(value == null ? '' : value);
+  return text.length <= limit ? text : text.slice(0, limit - 3) + '...';
+}
+
+function svgEl(name, attrs) {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', name);
+  if (attrs) {
+    Object.keys(attrs).forEach(key => {
+      if (attrs[key] !== undefined && attrs[key] !== null) {
+        element.setAttribute(key, String(attrs[key]));
+      }
+    });
+  }
+  return element;
+}
+
+function hasChildren(node) {
+  return !!(node && node.children && node.children.some(id => nodesById.has(id)));
+}
+
+function visibleChildren(id) {
+  const node = nodesById.get(id);
+  if (!node || !expanded.has(id)) return [];
+  return (node.children || []).filter(child => nodesById.has(child));
+}
+
+function initialExpanded() {
+  const next = new Set();
+  if (rootId && nodesById.has(rootId)) next.add(rootId);
+  if (model.nodes.length <= 80) {
+    model.nodes.forEach(node => {
+      if (hasChildren(node)) next.add(node.id);
+    });
+  }
+  return next;
+}
+
+function computeLayout() {
+  const positions = new Map();
+  const active = new Set();
+  let cursor = 0;
+  let maxDepth = 0;
+
+  function walk(id, depth) {
+    if (active.has(id)) return null;
+    const node = nodesById.get(id);
+    if (!node) return null;
+    active.add(id);
+    const kids = visibleChildren(id);
+    if (node.kind === 'package' && kids.length) cursor += 0.55;
+    let y;
+    if (!kids.length) {
+      y = cursor * 54;
+      cursor += 1;
+    } else {
+      const ys = [];
+      for (const kid of kids) {
+        const childY = walk(kid, depth + 1);
+        if (childY !== null) ys.push(childY);
+      }
+      if (!ys.length) {
+        y = cursor * 54;
+        cursor += 1;
+      } else {
+        y = (ys[0] + ys[ys.length - 1]) / 2;
       }
     }
+    positions.set(id, { x: depth * 292, y });
+    maxDepth = Math.max(maxDepth, depth);
+    if (node.kind === 'package' && kids.length) cursor += 0.55;
+    active.delete(id);
+    return y;
   }
-  if(node){
-    tip.innerHTML=tooltipHTML(node);
-    tip.style.display='block';
-    const pad=16;
-    let x=event.clientX+pad, y=event.clientY+pad;
-    if(x+tip.offsetWidth>window.innerWidth-8) x=event.clientX-tip.offsetWidth-pad;
-    if(y+tip.offsetHeight>window.innerHeight-8) y=event.clientY-tip.offsetHeight-pad;
-    tip.style.left=Math.max(6,x)+'px'; tip.style.top=Math.max(6,y)+'px';
-  } else {
-    tip.style.display='none';
-  }
-});
-document.addEventListener('mouseleave', ()=>{tip.style.display='none';clearHot();hovered=null;});
 
-document.querySelectorAll('input[data-edge]').forEach(box=>{
-  box.addEventListener('change',()=>{
-    document.body.classList.toggle('hide-'+box.dataset.edge, !box.checked);
+  if (rootId && nodesById.has(rootId)) walk(rootId, 0);
+  let maxY = 0;
+  positions.forEach(position => {
+    maxY = Math.max(maxY, position.y + 40);
   });
-});
+  return {
+    positions,
+    width: maxDepth * 292 + 236,
+    height: Math.max(maxY, 40)
+  };
+}
 
-const filter=document.getElementById('filter');
-if(filter){
-  filter.addEventListener('input',()=>{
-    const q=filter.value.trim().toLowerCase();
-    document.querySelectorAll('svg.detail').forEach(svg=>{
-      const matched=new Set();
-      svg.querySelectorAll('.node').forEach(node=>{
-        const hit=!q || (node.dataset.search||'').includes(q);
-        node.classList.toggle('dim', !hit);
-        if(hit) matched.add(node.dataset.id);
+function applyView() {
+  viewport.setAttribute('transform',
+    'translate(' + state.tx.toFixed(2) + ' ' + state.ty.toFixed(2) + ') scale(' +
+    state.scale.toFixed(4) + ')');
+}
+
+function fit() {
+  if (!layout || !layout.positions.size) {
+    applyView();
+    return;
+  }
+  const width = Math.max(1, stage.clientWidth);
+  const height = Math.max(1, stage.clientHeight);
+  const pad = 54;
+  const scale = Math.min(
+    (width - pad * 2) / Math.max(1, layout.width),
+    (height - pad * 2) / Math.max(1, layout.height),
+    1.05
+  );
+  state.scale = clamp(scale || 1, 0.035, 2.5);
+  state.tx = (width - layout.width * state.scale) / 2;
+  state.ty = (height - layout.height * state.scale) / 2;
+  applyView();
+}
+
+function centerOn(id) {
+  if (!layout || !layout.positions.has(id)) return;
+  const point = layout.positions.get(id);
+  const width = Math.max(1, stage.clientWidth);
+  const height = Math.max(1, stage.clientHeight);
+  state.tx = width / 2 - (point.x + 236 / 2) * state.scale;
+  state.ty = height / 2 - (point.y + 40 / 2) * state.scale;
+  applyView();
+}
+
+function edgePoint(cx, cy, tx, ty) {
+  const dx = tx - cx;
+  const dy = ty - cy;
+  if (!dx && !dy) return { x: cx, y: cy };
+  const sx = dx ? (236 / 2 + 3) / Math.abs(dx) : Infinity;
+  const sy = dy ? (40 / 2 + 3) / Math.abs(dy) : Infinity;
+  const scale = Math.min(sx, sy);
+  return { x: cx + dx * scale, y: cy + dy * scale };
+}
+
+function containsPath(parent, child) {
+  const sx = parent.x + 236;
+  const sy = parent.y + 20;
+  const tx = child.x;
+  const ty = child.y + 20;
+  const mid = (sx + tx) / 2;
+  return 'M' + sx + ',' + sy + ' C' + mid + ',' + sy + ' ' + mid + ',' + ty + ' ' +
+    tx + ',' + ty;
+}
+
+function relationPath(source, target, bow) {
+  const ac = { x: source.x + 118, y: source.y + 20 };
+  const bc = { x: target.x + 118, y: target.y + 20 };
+  const start = edgePoint(ac.x, ac.y, bc.x, bc.y);
+  const end = edgePoint(bc.x, bc.y, ac.x, ac.y);
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const nx = -dy / length;
+  const ny = dx / length;
+  const c1x = start.x + dx * 0.25 + nx * bow;
+  const c1y = start.y + dy * 0.25 + ny * bow;
+  const c2x = start.x + dx * 0.75 + nx * bow;
+  const c2y = start.y + dy * 0.75 + ny * bow;
+  return 'M' + start.x.toFixed(1) + ',' + start.y.toFixed(1) +
+    ' C' + c1x.toFixed(1) + ',' + c1y.toFixed(1) + ' ' +
+    c2x.toFixed(1) + ',' + c2y.toFixed(1) + ' ' +
+    end.x.toFixed(1) + ',' + end.y.toFixed(1);
+}
+
+function addEdge(layer, kind, source, target, path, marker) {
+  const edge = svgEl('path', {
+    class: 'edge ' + kind,
+    d: path,
+    'data-source': source,
+    'data-target': target,
+    'data-kind': kind
+  });
+  if (marker) edge.setAttribute('marker-end', 'url(#' + marker + ')');
+  layer.appendChild(edge);
+  return edge;
+}
+
+function addPackageEdge(layer, edge, source, target, bow) {
+  const path = svgEl('path', {
+    class: 'edge package-link',
+    d: relationPath(source, target, bow),
+    'data-source': edge.source,
+    'data-target': edge.target,
+    'data-kind': 'package'
+  });
+  path.setAttribute('marker-end', 'url(#arrow-package)');
+  const title = svgEl('title', {});
+  const bits = [];
+  if (edge.calls) bits.push(edge.calls + ' calls');
+  if (edge.imports) bits.push(edge.imports + ' imports');
+  if (edge.inherits) bits.push(edge.inherits + ' inherits');
+  title.textContent = edge.source + ' → ' + edge.target + '\\n' + bits.join(' · ');
+  path.appendChild(title);
+  layer.appendChild(path);
+}
+
+function nodeTitle(node) {
+  const bits = [node.qualname || node.label || node.name];
+  if (node.file) bits.push(node.file + (node.lines ? ':' + node.lines : ''));
+  if (node.signature) bits.push(node.signature);
+  return bits.join('\\n');
+}
+
+function addNode(layer, id, point) {
+  const node = nodesById.get(id);
+  const branch = hasChildren(node);
+  const isOpen = expanded.has(id);
+  const group = svgEl('g', {
+    class: 'node ' + node.kind + (isOpen ? ' expanded' : ''),
+    'data-id': id,
+    transform: 'translate(' + point.x.toFixed(1) + ',' + point.y.toFixed(1) + ')',
+    tabindex: '0',
+    role: 'button',
+    'aria-label': node.kind + ': ' + (node.qualname || node.label)
+  });
+  group.appendChild(svgEl('rect', {
+    class: 'box',
+    width: 236,
+    height: 40,
+    rx: 9
+  }));
+  group.appendChild(svgEl('rect', {
+    class: 'stripe',
+    x: 1,
+    y: 5,
+    width: 4,
+    height: 30,
+    rx: 2,
+    fill: node.color
+  }));
+  const label = svgEl('text', { class: 'nm', x: 13, y: 24 });
+  label.textContent = truncate(node.label || node.name, node.kind === 'package' ? 27 : 29);
+  group.appendChild(label);
+  if (node.kind === 'package') {
+    const count = node.meta && node.meta.files != null ? node.meta.files : (node.children || []).length;
+    const badge = svgEl('text', {
+      class: 'kind',
+      x: branch ? 206 : 222,
+      y: 24,
+      'text-anchor': 'end'
+    });
+    badge.textContent = count + 'f';
+    group.appendChild(badge);
+  }
+  if (branch) {
+    group.appendChild(svgEl('circle', {
+      class: 'toggle-ring',
+      cx: 222,
+      cy: 20,
+      r: 8
+    }));
+    const mark = svgEl('text', { class: 'toggle-mark', x: 222, y: 24 });
+    mark.textContent = isOpen ? '\\u2212' : '+';
+    group.appendChild(mark);
+  }
+  group.appendChild(svgEl('title', {})).textContent = nodeTitle(node);
+  layer.appendChild(group);
+}
+
+function render(options) {
+  const opts = options || {};
+  layout = computeLayout();
+  viewport.textContent = '';
+  const defs = svgEl('defs');
+  [['calls', '#2563eb'], ['imports', '#d97706'], ['inherits', '#16a34a'],
+    ['package', '#7c3aed']].forEach(item => {
+    const marker = svgEl('marker', {
+      id: 'arrow-' + item[0],
+      viewBox: '0 0 10 10',
+      refX: '9',
+      refY: '5',
+      markerWidth: '7',
+      markerHeight: '7',
+      orient: 'auto-start-reverse'
+    });
+    marker.appendChild(svgEl('path', {
+      d: 'M0,0 L10,5 L0,10 z',
+      fill: item[1]
+    }));
+    defs.appendChild(marker);
+  });
+  viewport.appendChild(defs);
+
+  const frames = svgEl('g', { class: 'frames' });
+  const edges = svgEl('g', { class: 'edges' });
+  const nodes = svgEl('g', { class: 'nodes' });
+  viewport.appendChild(frames);
+  viewport.appendChild(edges);
+  viewport.appendChild(nodes);
+
+  const boxes = new Map();
+  layout.positions.forEach((point, id) => {
+    const node = nodesById.get(id);
+    if (!node || !node.package) return;
+    let box = boxes.get(node.package);
+    if (!box) {
+      box = { minX: point.x, minY: point.y, maxX: point.x + 236, maxY: point.y + 40 };
+      boxes.set(node.package, box);
+    } else {
+      box.minX = Math.min(box.minX, point.x);
+      box.minY = Math.min(box.minY, point.y);
+      box.maxX = Math.max(box.maxX, point.x + 236);
+      box.maxY = Math.max(box.maxY, point.y + 40);
+    }
+  });
+  boxes.forEach((box, packageId) => {
+    const packageNode = nodesById.get(packageId);
+    if (!packageNode) return;
+    const frame = svgEl('rect', {
+      class: 'package-frame',
+      x: box.minX - 17,
+      y: box.minY - 17,
+      width: box.maxX - box.minX + 34,
+      height: box.maxY - box.minY + 34,
+      rx: 13
+    });
+    frame.setAttribute('style', 'fill:' + packageNode.color +
+      ';fill-opacity:.045;stroke:' + packageNode.color + ';stroke-opacity:.25');
+    frames.appendChild(frame);
+  });
+
+  if (edgeOn.package) (model.package_edges || []).forEach((edge, index) => {
+    const source = layout.positions.get(edge.source);
+    const target = layout.positions.get(edge.target);
+    if (!source || !target) return;
+    if (expanded.has(edge.source) || expanded.has(edge.target)) return;
+    const bow = (28 + Math.min(56, edge.total * 4)) * (index % 2 ? -1 : 1);
+    addPackageEdge(edges, edge, source, target, bow);
+  });
+
+  layout.positions.forEach((point, id) => {
+    for (const child of visibleChildren(id)) {
+      const childPoint = layout.positions.get(child);
+      if (childPoint) {
+        addEdge(edges, 'contains', id, child, containsPath(point, childPoint), null);
+      }
+    }
+  });
+
+  let bow = 18;
+  ['calls', 'imports', 'inherits'].forEach(kind => {
+    if (edgeOn[kind]) {
+      model.edges.forEach(edge => {
+        if (edge.kind.toLowerCase() !== kind) return;
+        const source = layout.positions.get(edge.source);
+        const target = layout.positions.get(edge.target);
+        if (!source || !target) return;
+        addEdge(edges, kind, edge.source, edge.target,
+          relationPath(source, target, bow), 'arrow-' + kind);
+        bow = bow > 0 ? -bow - 4 : Math.abs(bow) + 4;
       });
-      svg.querySelectorAll('.edge').forEach(edge=>{
-        const hit=!q || matched.has(edge.dataset.source) || matched.has(edge.dataset.target);
-        edge.classList.toggle('dim', !hit);
-      });
-    });
-    document.querySelectorAll('.arch-node').forEach(node=>{
-      node.style.opacity=!q || (node.textContent||'').toLowerCase().includes(q) ? '1' : '.2';
-    });
-    document.querySelectorAll('section.detail').forEach(section=>{
-      const visible=[...section.querySelectorAll('.node')].some(n=>!n.classList.contains('dim'));
-      section.style.display=visible?'':'none';
-    });
+    }
+  });
+
+  layout.positions.forEach((point, id) => addNode(nodes, id, point));
+
+  if (empty) empty.hidden = model.nodes.length > 0;
+  if (hint) hint.hidden = model.nodes.length === 0;
+  applyMatches();
+  updateStatus();
+  applyView();
+  if (opts.fitView) requestAnimationFrame(fit);
+  if (opts.center) centerOn(opts.center);
+}
+
+function tooltipHTML(node) {
+  let html = '<div class="t-name">' + esc(node.qualname || node.label || node.name) + '</div>' +
+    '<div class="t-kind">' + esc(node.kind) +
+    (node.file ? ' · ' + esc(node.file) + (node.lines ? ':' + esc(node.lines) : '') : '') +
+    '</div>';
+  if (node.meta) {
+    const meta = [];
+    if (node.meta.files != null) meta.push(node.meta.files + ' files');
+    if (node.meta.symbols != null) meta.push(node.meta.symbols + ' symbols');
+    if (node.meta.packages != null) meta.push(node.meta.packages + ' packages');
+    if (meta.length) html += '<div class="t-kind">' + esc(meta.join(' · ')) + '</div>';
+  }
+  if (node.signature) html += '<div class="t-sig">' + esc(node.signature) + '</div>';
+  if (node.doc) html += '<div class="t-doc">' + esc(node.doc) + '</div>';
+  const rel = (label, values, total) => {
+    if (!values || !values.length) return '';
+    const more = total && total > values.length ? ' +' + (total - values.length) : '';
+    return '<div class="t-rel">' + label + ' <span>' + esc(values.join(', ')) + more + '</span></div>';
+  };
+  html += rel('calls', node.calls, node.calls_total);
+  html += rel('called by', node.called_by, node.called_by_total);
+  html += rel('imports', node.imports, node.imports_total);
+  html += rel('inherits', node.inherits, node.inherits_total);
+  return html;
+}
+
+function clearHot() {
+  hotEdges.forEach(edge => edge.classList.remove('hot'));
+  hotEdges = [];
+}
+
+function hideTooltip() {
+  tooltip.style.display = 'none';
+  clearHot();
+  hovered = null;
+}
+
+function showTooltip(node, event) {
+  tooltip.innerHTML = tooltipHTML(node);
+  tooltip.style.display = 'block';
+  const pad = 16;
+  let x = event.clientX + pad;
+  let y = event.clientY + pad;
+  if (x + tooltip.offsetWidth > window.innerWidth - 8) x = event.clientX - tooltip.offsetWidth - pad;
+  if (y + tooltip.offsetHeight > window.innerHeight - 8) y = event.clientY - tooltip.offsetHeight - pad;
+  tooltip.style.left = Math.max(6, x) + 'px';
+  tooltip.style.top = Math.max(6, y) + 'px';
+}
+
+function applyMatches() {
+  const query = search ? search.value.trim() : '';
+  const active = !!query && matches.size > 0;
+  viewport.querySelectorAll('.node').forEach(element => {
+    const hit = matches.has(element.dataset.id);
+    element.classList.toggle('match', active && hit);
+    element.classList.toggle('dim', active && !hit);
+  });
+  viewport.querySelectorAll('.edge').forEach(element => {
+    const hit = matches.has(element.dataset.source) || matches.has(element.dataset.target);
+    element.classList.toggle('match', active && hit);
+    element.classList.toggle('dim', active && !hit);
   });
 }
 
-document.querySelectorAll('.arch-node').forEach(node=>{
-  node.addEventListener('click',()=>{
-    const target=document.getElementById(node.dataset.group);
-    if(target) target.scrollIntoView({behavior:'smooth',block:'start'});
+function updateStatus() {
+  if (!status) return;
+  const visible = layout ? layout.positions.size : 0;
+  let text = visible + ' / ' + model.nodes.length + ' nodes visible';
+  if (search && search.value.trim()) {
+    text += matches.size ? ' · ' + matches.size + ' matches' : ' · no matches';
+  }
+  status.textContent = text;
+}
+
+svg.addEventListener('click', event => {
+  const element = event.target.closest ? event.target.closest('.node') : null;
+  if (!element) return;
+  const node = nodesById.get(element.dataset.id);
+  if (!node) return;
+  if (hasChildren(node)) {
+    if (expanded.has(node.id)) expanded.delete(node.id);
+    else expanded.add(node.id);
+    render();
+  } else {
+    centerOn(node.id);
+  }
+});
+
+svg.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  const element = event.target.closest ? event.target.closest('.node') : null;
+  if (!element) return;
+  event.preventDefault();
+  const node = nodesById.get(element.dataset.id);
+  if (!node) return;
+  if (hasChildren(node)) {
+    if (expanded.has(node.id)) expanded.delete(node.id);
+    else expanded.add(node.id);
+    render();
+  } else {
+    centerOn(node.id);
+  }
+});
+
+svg.addEventListener('mousemove', event => {
+  const element = event.target.closest ? event.target.closest('.node') : null;
+  if (!element) {
+    hideTooltip();
+    return;
+  }
+  const id = element.dataset.id;
+  const node = nodesById.get(id);
+  if (!node) return;
+  if (id !== hovered) {
+    clearHot();
+    hovered = id;
+    viewport.querySelectorAll('.edge').forEach(edge => {
+      if (edge.dataset.source === id || edge.dataset.target === id) {
+        edge.classList.add('hot');
+        hotEdges.push(edge);
+      }
+    });
+  }
+  showTooltip(node, event);
+});
+
+svg.addEventListener('mouseleave', hideTooltip);
+
+svg.addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  if (event.target.closest && event.target.closest('.node')) return;
+  drag = { x: event.clientX, y: event.clientY, tx: state.tx, ty: state.ty };
+  svg.classList.add('dragging');
+  hideTooltip();
+});
+
+window.addEventListener('pointermove', event => {
+  if (!drag) return;
+  state.tx = drag.tx + event.clientX - drag.x;
+  state.ty = drag.ty + event.clientY - drag.y;
+  applyView();
+});
+
+window.addEventListener('pointerup', () => {
+  if (!drag) return;
+  drag = null;
+  svg.classList.remove('dragging');
+});
+
+svg.addEventListener('wheel', event => {
+  event.preventDefault();
+  const rect = svg.getBoundingClientRect();
+  const px = event.clientX - rect.left;
+  const py = event.clientY - rect.top;
+  const worldX = (px - state.tx) / state.scale;
+  const worldY = (py - state.ty) / state.scale;
+  const factor = Math.exp(-event.deltaY * 0.0014);
+  const next = clamp(state.scale * factor, 0.035, 3);
+  state.tx = px - worldX * next;
+  state.ty = py - worldY * next;
+  state.scale = next;
+  applyView();
+}, { passive: false });
+
+svg.addEventListener('dblclick', event => {
+  if (event.target.closest && event.target.closest('.node')) return;
+  fit();
+});
+
+function zoomBy(factor) {
+  const width = Math.max(1, stage.clientWidth);
+  const height = Math.max(1, stage.clientHeight);
+  const cx = width / 2;
+  const cy = height / 2;
+  const worldX = (cx - state.tx) / state.scale;
+  const worldY = (cy - state.ty) / state.scale;
+  const next = clamp(state.scale * factor, 0.035, 3);
+  state.tx = cx - worldX * next;
+  state.ty = cy - worldY * next;
+  state.scale = next;
+  applyView();
+}
+
+function runSearch() {
+  if (!search) return;
+  const query = search.value.trim().toLowerCase();
+  matches = new Set();
+  if (!query) {
+    render();
+    return;
+  }
+  model.nodes.forEach(node => {
+    if ((node.search || '').includes(query)) matches.add(node.id);
+  });
+  matches.forEach(id => {
+    let parent = nodesById.get(id) ? nodesById.get(id).parent : null;
+    while (parent) {
+      expanded.add(parent);
+      const parentNode = nodesById.get(parent);
+      parent = parentNode ? parentNode.parent : null;
+    }
+  });
+  render();
+  if (matches.size) {
+    const first = matches.values().next().value;
+    if (layout.positions.has(first)) {
+      if (state.scale < 0.55) state.scale = 0.65;
+      centerOn(first);
+    }
+  }
+}
+
+if (search) {
+  search.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 130);
+  });
+  search.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      search.value = '';
+      matches = new Set();
+      render();
+    }
+  });
+}
+
+document.querySelectorAll('input[data-edge]').forEach(input => {
+  const kind = input.dataset.edge;
+  edgeOn[kind] = !!input.checked;
+  input.addEventListener('change', () => {
+    edgeOn[kind] = !!input.checked;
+    render();
   });
 });
+
+const expandAll = document.getElementById('expand-all');
+if (expandAll) expandAll.onclick = () => {
+  expanded = new Set(model.nodes.filter(hasChildren).map(node => node.id));
+  render({ fitView: true });
+};
+
+const collapseAll = document.getElementById('collapse-all');
+if (collapseAll) collapseAll.onclick = () => {
+  expanded = new Set(rootId ? [rootId] : []);
+  render({ fitView: true });
+};
+
+const reset = document.getElementById('reset');
+if (reset) reset.onclick = () => {
+  expanded = initialExpanded();
+  matches = new Set();
+  if (search) search.value = '';
+  render({ fitView: true });
+};
+
+const fitButton = document.getElementById('fit');
+if (fitButton) fitButton.onclick = fit;
+
+const zoomIn = document.getElementById('zoom-in');
+if (zoomIn) zoomIn.onclick = () => zoomBy(1.2);
+
+const zoomOut = document.getElementById('zoom-out');
+if (zoomOut) zoomOut.onclick = () => zoomBy(1 / 1.2);
+
+expanded = initialExpanded();
+render({ fitView: true });
+window.addEventListener('resize', () => fit());
+})();
 """.strip()
 
 
 def render_graph(store: Any, out_html: Path) -> Path:
-    """Write a self-contained node-link graph page and return its path."""
+    """Write one self-contained interactive graph page and return its path."""
 
     out_html = Path(out_html)
     out_html.parent.mkdir(parents=True, exist_ok=True)
     graph = getattr(store, "graph", None)
     if graph is None:
         graph = __import__("networkx").DiGraph()
-    data = _organise(graph)
-
     repo = str(
         getattr(store, "repo_name", "")
         or graph.graph.get("repo")
         or Path(getattr(store, "repo_path", ".")).name
         or "repository"
     )
+    model = _build_model(graph, repo)
+    stats = model["stats"]
 
-    group_of_root: dict[str, str] = {}
-    for root in data["roots"]:
-        group_of_root[root] = _group_key(data["nodes"].get(root, {}).get("file"))
-
-    ordered_groups = sorted(
-        set(group_of_root.values()),
-        key=lambda name: (name == "(root)", name.lower()),
-    )
-    group_colors = {
-        group: PALETTE[index % len(PALETTE)]
-        for index, group in enumerate(ordered_groups)
-    }
-
-    counts = data["counts"]
-    edge_counts: Counter[str] = Counter()
-    for _source, _target, attrs in graph.edges(data=True):
-        edge_counts[_edge_kind(attrs or {})] += 1
-    stats = (
+    stats_html = (
         "<div class='stats'>"
-        f"<span><b>{counts.get('file', 0)}</b> files</span>"
-        f"<span><b>{counts.get('module', 0)}</b> modules</span>"
-        f"<span><b>{counts.get('class', 0)}</b> classes</span>"
-        f"<span><b>{counts.get('function', 0)}</b> functions</span>"
-        f"<span><b>{edge_counts.get('CALLS', 0)}</b> calls</span>"
-        f"<span><b>{edge_counts.get('IMPORTS', 0)}</b> imports</span>"
+        f"<span><b>{stats['packages']}</b> packages</span>"
+        f"<span><b>{stats['files']}</b> files</span>"
+        f"<span><b>{stats['modules']}</b> modules</span>"
+        f"<span><b>{stats['classes']}</b> classes</span>"
+        f"<span><b>{stats['functions']}</b> functions</span>"
+        f"<span><b>{stats['calls']}</b> calls</span>"
+        f"<span><b>{stats['imports']}</b> imports</span>"
         "</div>"
     )
 
-    sections: list[str] = []
-    omitted: list[str] = []
-    budget = [0]
-    for index, group in enumerate(ordered_groups):
-        if budget[0] >= MAX_NODES:
-            omitted.append(group)
-            continue
-        roots = [root for root, value in group_of_root.items() if value == group]
-        symbols = sum(
-            len(_layout_tree(root, data)["positions"]) for root in roots
-        )
-        svg, _w, _h = _detail_svg(
-            group, roots, data, group_colors[group], f"g{index}", budget
-        )
-        section_id = f"group-{_slug(group)}"
-        sections.append(
-            f"<section class='detail' id='{_esc(section_id)}'>"
-            f"<div class='group-head'><h2><span class='dot' "
-            f"style='background:{group_colors[group]}'></span>{_esc(group)}</h2>"
-            f"<span class='muted'>{len(roots)} files · {symbols} symbols</span></div>"
-            f"<div class='graph-wrap'>{svg}</div></section>"
-        )
-
-    architecture = _architecture_svg(data, group_colors)
-    truncated = ""
-    if budget[0] >= MAX_NODES:
-        extra = (
-            " Omitted packages: " + ", ".join(omitted) + "."
-            if omitted
-            else ""
-        )
-        truncated = (
-            f"<p class='note'>Showing the first {MAX_NODES} symbols; the JSON "
-            f"graph contains the rest.{_esc(extra)}</p>"
-        )
-
+    payload = json.dumps(model, ensure_ascii=False, separators=(",", ":")).replace(
+        "</", "<\\/"
+    )
     document = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Code graph · {_esc(_short(repo, 80))}</title>
-<style>{_css()}</style></head><body class="hide-calls hide-imports">
+<style>{_css()}</style></head><body>
 <header>
+<div class="top">
+<div>
 <h1>Code graph · {_esc(_short(repo, 80))}</h1>
-<p class="lead">The overview shows package dependencies as weighted edges. Below,
-each package is a node-link graph: files are roots, modules sit beneath them, and
-classes and functions branch out. Hover a node for its signature, docstring and
-call links. Calls and imports are hidden by default to keep the hierarchy clean;
-switch them on, or filter symbols by name.</p>
-{stats}
-<div class="controls">
-<input id="filter" placeholder="Filter symbols by name, signature or file...">
-<label class="toggle"><input type="checkbox" data-edge="calls"> calls <b>{edge_counts.get('CALLS', 0)}</b></label>
-<label class="toggle"><input type="checkbox" data-edge="imports"> imports <b>{edge_counts.get('IMPORTS', 0)}</b></label>
-<label class="toggle"><input type="checkbox" data-edge="inherits" checked> inherits <b>{edge_counts.get('INHERITS', 0)}</b></label>
-<span class="legend"><span><i style="background:#2563eb"></i>function</span>
-<span><i style="background:#16a34a"></i>class</span>
+<p class="lead">One connected graph: packages contain files, files contain modules,
+and modules contain classes and functions. Click any branch node to expand or
+collapse it, drag to pan, scroll to zoom, or search to open every match and its
+ancestors. Hover a node for its location, signature, calls, imports and
+inheritance; Expand all reveals the complete graph.</p>
+</div>
+{stats_html}
+</div>
+<div class="toolbar">
+<div class="search"><input id="search" type="search" autocomplete="off"
+placeholder="Search symbols, files, signatures..." aria-label="Search the graph"></div>
+<div class="buttons">
+<button id="expand-all" class="primary" type="button">Expand all</button>
+<button id="collapse-all" type="button">Collapse all</button>
+<button id="reset" type="button">Reset view</button>
+<button id="fit" type="button">Fit</button>
+<button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+<button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+<span id="status"></span>
+</div>
+<div class="toggles">
+<label class="toggle"><input type="checkbox" data-edge="calls"> calls <b>{stats['calls']}</b></label>
+<label class="toggle"><input type="checkbox" data-edge="imports"> imports <b>{stats['imports']}</b></label>
+<label class="toggle"><input type="checkbox" data-edge="inherits" checked> inherits <b>{stats['inherits']}</b></label>
+<label class="toggle"><input type="checkbox" data-edge="package" checked> package links</label>
+</div>
+<div class="legend">
+<span><i style="background:#0f172a"></i>repository</span>
+<span><i style="background:#7c3aed"></i>package</span>
+<span><i style="background:#64748b"></i>file</span>
 <span><i style="background:#d97706"></i>module</span>
-<span><i style="background:#64748b"></i>file</span></span>
+<span><i style="background:#16a34a"></i>class</span>
+<span><i style="background:#2563eb"></i>function</span>
+</div>
 </div>
 </header>
-<main>
-<div class="panel"><h2>Architecture · package dependencies</h2>
-<p class="note">Each circle is a package; its number is how many symbols it contains.
-Curved edges aggregate imports, calls and inheritance. Click a package to jump to
-its detailed graph.</p>
-<div class="graph-wrap">{architecture}</div></div>
-{truncated}
-{''.join(sections)}
-</main>
+<main id="stage">
+<svg id="graph" role="img" aria-label="Interactive code graph for {_esc(_short(repo, 80))}">
+<g id="viewport"></g>
+</svg>
+<div id="hint">Drag to pan · Wheel to zoom · Click a node to expand or collapse · Double-click to fit</div>
+<div id="empty" hidden><b>No code nodes were found.</b><span>The graph will appear here after a successful scan.</span></div>
 <div id="tooltip"></div>
-<script>{_js()}</script></body></html>
+</main>
+<script id="graph-data" type="application/json">{payload}</script>
+<script>{_js()}</script>
+</body></html>
 """
     out_html.write_text(document, encoding="utf-8")
     return out_html

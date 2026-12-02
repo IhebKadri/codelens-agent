@@ -295,9 +295,10 @@ def _render_graph_inline(
         from streamlit.components.v1 import html as component_html
 
         st.caption(
-            "Node-link code graph — the overview shows package dependencies; "
-            "each package expands into files, modules, classes and functions. "
-            "Hover a node for details, or switch on calls and imports."
+            "One interactive code graph — packages contain files, files contain "
+            "modules, and modules contain classes and functions. Click a node to "
+            "expand or collapse it, drag to pan, scroll to zoom, or search; "
+            "Expand all shows the complete graph."
         )
         component_html(raw, height=760, scrolling=True)
 

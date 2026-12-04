@@ -1,4 +1,8 @@
-"""The graph page is one interactive, expandable node-link canvas."""
+"""The graph page is one interactive Pyvis/vis-network canvas.
+
+The page keeps the original Pyvis renderer but adds package/file clustering so
+the full repository graph can be explored without dropping nodes.
+"""
 
 from __future__ import annotations
 
@@ -102,59 +106,45 @@ def _model(text: str) -> dict:
     return json.loads(match.group(1))
 
 
-def test_graph_html_is_one_complete_canvas(tmp_path) -> None:
+def test_graph_html_is_complete_pyvis_canvas(tmp_path) -> None:
     out = tmp_path / "graph.html"
     render_graph(_Store(_graph()), out)
     text = out.read_text(encoding="utf-8")
     model = _model(text)
 
-    assert text.count("<svg") == 1
-    assert 'id="graph"' in text
-    assert 'id="viewport"' in text
-    assert "class='graph detail'" not in text
-    assert "class='graph arch'" not in text
+    assert "vis-network" in text
+    assert "vis.Network" in text
+    assert "network.cluster" in text
+    assert "cdn.jsdelivr.net/npm/bootstrap" not in text
 
     kinds = {node["kind"] for node in model["nodes"]}
-    assert {"repo", "package", "file", "module", "class", "function"} <= kinds
+    assert {"file", "module", "class", "function"} <= kinds
+    assert len(model["nodes"]) == len(_graph().nodes)
+    assert len(model["edges"]) == len(_graph().edges)
     by_id = {node["id"]: node for node in model["nodes"]}
     assert by_id["function:app.Signer.sign"]["signature"] == "def sign(self, value)"
     assert by_id["function:app.Signer.sign"]["file"] == "app.py"
+    assert by_id["function:app.Signer.sign"]["package"] == "(root)"
 
 
-def test_graph_html_has_one_expandable_hierarchy(tmp_path) -> None:
+def test_graph_html_has_package_file_structure(tmp_path) -> None:
     out = tmp_path / "graph.html"
     render_graph(_Store(_graph()), out)
     model = _model(out.read_text(encoding="utf-8"))
+
+    packages = {item["id"]: item for item in model["packages"]}
+    assert set(packages) == {"(root)", "pkg"}
+    assert packages["(root)"]["files"] == 1
+    assert packages["pkg"]["files"] == 1
+
     by_id = {node["id"]: node for node in model["nodes"]}
-
-    root = by_id[model["root"]]
-    package = by_id["package:root"]
-    file_node = by_id["file:app.py"]
-    module = by_id["module:app.py"]
-    signer = by_id["class:app.Signer"]
-    sign = by_id["function:app.Signer.sign"]
-
-    assert package["id"] in root["children"]
-    assert file_node["id"] in package["children"]
-    assert module["id"] in file_node["children"]
-    assert package["kind"] == "package"
-    assert module["kind"] == "module"
-    assert signer["parent"] == module["id"]
-    assert sign["parent"] == signer["id"]
-    assert signer["id"] in module["children"]
-    assert sign["id"] in signer["children"]
-
+    assert by_id["file:app.py"]["package"] == "(root)"
+    assert by_id["function:pkg.helper.help"]["package"] == "pkg"
     assert any(
         edge["kind"] == "CALLS"
         and edge["source"] == "function:app.main"
         and edge["target"] == "function:app.Signer.sign"
         for edge in model["edges"]
-    )
-    assert any(
-        edge["source"] == "package:pkg"
-        and edge["target"] == "package:root"
-        and edge["calls"] == 1
-        for edge in model["package_edges"]
     )
 
 
@@ -163,19 +153,34 @@ def test_graph_html_has_interactive_controls(tmp_path) -> None:
     render_graph(_Store(_graph()), out)
     text = out.read_text(encoding="utf-8")
 
-    assert 'id="expand-all"' in text
-    assert 'id="collapse-all"' in text
-    assert 'id="search"' in text
-    assert 'id="fit"' in text
-    assert 'data-edge="calls"' in text
-    assert 'data-edge="imports"' in text
-    assert 'data-edge="inherits"' in text
-    assert 'data-edge="package"' in text
-    assert "expanded.has" in text
-    assert "computeLayout" in text
-    assert "wheel" in text
-    assert "vis-network" not in text
-    assert "cdn" not in text.lower()
+    assert "id='cl-expand'" in text
+    assert "id='cl-collapse'" in text
+    assert "id='cl-search'" in text
+    assert "id='cl-fit'" in text
+    assert "data-edge='calls'" in text
+    assert "data-edge='imports'" in text
+    assert "data-edge='inherits'" in text
+    assert "data-edge='contains'" in text
+    assert "openCluster" in text
+    assert "collapsePackage" in text
+
+
+def test_graph_html_has_no_250_node_truncation(tmp_path) -> None:
+    graph = nx.DiGraph()
+    for index in range(260):
+        graph.add_node(
+            f"function:pkg.mod.f{index}",
+            kind="function",
+            name=f"f{index}",
+            qualname=f"mod.f{index}",
+            file="pkg/mod.py",
+            start_line=index + 1,
+            end_line=index + 1,
+        )
+    out = tmp_path / "graph.html"
+    render_graph(_Store(graph), out)
+    model = _model(out.read_text(encoding="utf-8"))
+    assert len(model["nodes"]) == 260
 
 
 def test_empty_graph_still_renders(tmp_path) -> None:
@@ -184,6 +189,5 @@ def test_empty_graph_still_renders(tmp_path) -> None:
     text = out.read_text(encoding="utf-8")
 
     assert out.is_file()
-    assert 'id="graph"' in text
     assert "No code nodes were found." in text
     assert _model(text)["nodes"] == []

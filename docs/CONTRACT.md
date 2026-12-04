@@ -78,10 +78,11 @@ repo-relative `file` and inclusive 1-based `start_line`/`end_line`.
 ## Interfaces
 
 `render_site(docs, store, out_dir)` writes Markdown pages and `mkdocs.yml`.
-`render_graph(store, out_html)` writes one self-contained interactive node-link
-canvas: package → file → module → class/function, with expand/collapse,
-pan/zoom, search, expand-all, aggregate package links and toggleable
-calls/imports/inheritance edges.
+`render_graph(store, out_html)` writes one self-contained interactive
+Pyvis/vis-network page. It includes every graph node, starts with package
+clusters collapsed, opens packages and then files progressively, and supports
+search, pan/zoom, expand-all and toggleable calls/imports/inheritance edges.
+vis-network is inlined by Pyvis; no CDN asset is required.
 `answer_question(llm, docs, store, question, qid, use_code=False)` returns a
 `QAAnswer`. With `use_code=True` (interactive UI and `codelens ask --code`) the
 retriever also reads live symbols from the graph and adds them as

@@ -157,12 +157,33 @@ def test_graph_html_has_interactive_controls(tmp_path) -> None:
     assert "id='cl-collapse'" in text
     assert "id='cl-search'" in text
     assert "id='cl-fit'" in text
+    assert "id='cl-breadcrumb'" in text
+    assert "id='cl-hint'" in text
+    assert "id='cl-ripple'" in text
+    assert "id='cl-labels'" in text
     assert "data-edge='calls'" in text
     assert "data-edge='imports'" in text
     assert "data-edge='inherits'" in text
     assert "data-edge='contains'" in text
     assert "openCluster" in text
     assert "collapsePackage" in text
+    assert "Reveal in graph" in text
+    assert "updateBreadcrumb" in text
+    # The layout freezes after each animation instead of drifting forever.
+    assert "physics: { enabled: false }" in text
+    assert '"shape": "hexagon"' in text
+    assert '"shape": "box"' in text
+
+
+def test_graph_html_freezes_physics_after_settle(tmp_path) -> None:
+    out = tmp_path / "graph.html"
+    render_graph(_Store(_graph()), out)
+    script = out.read_text(encoding="utf-8")
+
+    assert "settleToken" in script
+    assert "stabilizationIterationsDone" in script
+    assert "network.setOptions({ physics: { enabled: false } })" in script
+    assert "function settle(" in script
 
 
 def test_graph_html_has_no_250_node_truncation(tmp_path) -> None:

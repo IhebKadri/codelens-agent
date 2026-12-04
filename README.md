@@ -116,6 +116,7 @@ python -m codelens.cli ask      --run results/full "What is the default key deri
 codelens ask --run results/full --code "Where is the signature verified?"
 python -m codelens.cli update   --run runs/manual --repo data/repos/itsdangerous --since HEAD~1
 python -m codelens.cli eval     --out results --runs full no_graph
+python scripts/merge_results.py --results results   # after quota-limited partial runs
 python -m pytest -q
 ```
 

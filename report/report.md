@@ -36,15 +36,23 @@ Référence naïve : découpage des fichiers en segments de 3 200 caractères, u
 
 ## 6. Résultats et ablations
 
-| Configuration | Justesse | Preuve trouvée | Fidélité | Appels | Appels API |
-|---|---:|---:|---:|---:|---:|
-| full | 60.0 % | 60.0 % | 83.6 % | 208 | 52 |
+Le système complet est mesuré sur les 40 questions du protocole (32 sur le dépôt principal, 8 sur le second), alors que les ablations ne portent que sur les 32 questions du dépôt principal. Pour comparer à périmètre égal, la ligne `full (32 q)` restreint le système complet à ces 32 questions : les écarts ci-dessous sont calculés contre cette référence, pas contre le score global.
+
+| Configuration | Questions | Justesse | Preuve trouvée | Fidélité | Appels | Appels API |
+|---|---:|---:|---:|---:|---:|---:|
+| full | 40 | 60.0 % | 60.0 % | 83.6 % | 208 | 52 |
+| full (32 q) | 32 | 65.6 % | 71.9 % | 87.8 % | 208 | 52 |
+| naive_baseline | 32 | 46.9 % | 40.6 % | n/a | 44 | 44 |
+| no_graph | 32 | 50.0 % | 56.2 % | 93.7 % | 110 | 105 |
+| no_exploration | 32 | 75.0 % | 65.6 % | 97.2 % | 84 | 51 |
+| no_verifier | 32 | 65.6 % | 62.5 % | n/a | 84 | 47 |
 
 Appels du système complet par étape : baseline_documentation : 0, documentation : 56, exploration : 56, qa : 40, verification : 56.
 
 Fidélité avant vérification : 83.6 % ; après vérification : 83.6 %. Précision des citations : 57.4 %.
 Le cache disque explique que peu d'appels API apparaissent : les appels logués incluent les réponses servies sans réseau lors des exécutions répétées.
 
+Écart de chaque ablation par rapport à la référence à 32 questions (négatif = moins bon) — no_graph : -15.6 points de justesse (+5.9 points de fidélité); no_exploration : +9.4 points de justesse (+9.4 points de fidélité); no_verifier : +0.0 points de justesse.
 
 ## 7. Analyse des erreurs
 

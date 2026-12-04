@@ -121,18 +121,34 @@ def build_markdown(results_dir: str | Path, report_dir: str | Path) -> Path:
         "avant de lancer les longues exécutions.")
     add("")
 
-    def row(name: str, data: dict[str, Any]) -> str:
-        return (f"| {name} | {_pct(data.get('answer_accuracy'))} | "
+    def row(name: str, data: dict[str, Any], questions: Any) -> str:
+        return (f"| {name} | {questions} | {_pct(data.get('answer_accuracy'))} | "
                 f"{_pct(data.get('evidence_hit'))} | {_pct(data.get('faithfulness'))} | "
                 f"{_calls(data)} | {_api_calls(data)} |")
 
     add("## 6. Résultats et ablations")
     add("")
-    add("| Configuration | Justesse | Preuve trouvée | Fidélité | Appels | Appels API |")
-    add("|---|---:|---:|---:|---:|---:|")
-    for name in ("full", "naive_baseline", "no_graph", "no_exploration", "no_verifier"):
+    fair = full.get("primary_answer_accuracy") is not None
+    if fair:
+        add("Le système complet est mesuré sur les 40 questions du protocole (32 sur le dépôt "
+            "principal, 8 sur le second), alors que les ablations ne portent que sur les 32 "
+            "questions du dépôt principal. Pour comparer à périmètre égal, la ligne "
+            "`full (32 q)` restreint le système complet à ces 32 questions : les écarts "
+            "ci-dessous sont calculés contre cette référence, pas contre le score global.")
+        add("")
+    add("| Configuration | Questions | Justesse | Preuve trouvée | Fidélité | Appels | Appels API |")
+    add("|---|---:|---:|---:|---:|---:|---:|")
+    if "full" in runs:
+        add(row("full", full, int(full.get("n_questions", 40) or 40)))
+    if fair:
+        fair_row = dict(full)
+        fair_row["answer_accuracy"] = full.get("primary_answer_accuracy")
+        fair_row["evidence_hit"] = full.get("primary_evidence_hit")
+        fair_row["faithfulness"] = full.get("primary_faithfulness")
+        add(row("full (32 q)", fair_row, int(full.get("primary_n_questions", 32) or 32)))
+    for name in ("naive_baseline", "no_graph", "no_exploration", "no_verifier"):
         if name in runs:
-            add(row(name, runs[name]))
+            add(row(name, runs[name], int(runs[name].get("n_questions", 32) or 32)))
     add("")
     if full:
         stages = full.get("llm_calls", {})
@@ -145,13 +161,24 @@ def build_markdown(results_dir: str | Path, report_dir: str | Path) -> Path:
         add("Le cache disque explique que peu d'appels API apparaissent : les appels logués "
             "incluent les réponses servies sans réseau lors des exécutions répétées.")
         add("")
+        base_acc = float(full.get("primary_answer_accuracy") if fair else full.get("answer_accuracy", 0) or 0)
+        base_faith = full.get("primary_faithfulness") if fair else full.get("faithfulness")
         parts = []
         for name in ("no_graph", "no_exploration", "no_verifier"):
-            if name in runs:
-                delta = (float(full.get("answer_accuracy", 0)) - float(runs[name].get("answer_accuracy", 0))) * 100
-                parts.append(f"{name} : {delta:+.1f} points de justesse")
+            if name not in runs:
+                continue
+            acc = runs[name].get("answer_accuracy")
+            if acc is None:
+                continue
+            text = f"{name} : {((float(acc) - base_acc) * 100):+.1f} points de justesse"
+            faith = runs[name].get("faithfulness")
+            if base_faith is not None and faith is not None:
+                text += f" ({(float(faith) - float(base_faith)) * 100:+.1f} points de fidélité)"
+            parts.append(text)
         if parts:
-            add("Contribution des composants (perte lors de l'ablation) — " + "; ".join(parts) + ".")
+            reference = "la référence à 32 questions" if fair else "le système complet"
+            add("Écart de chaque ablation par rapport à " + reference
+                + " (négatif = moins bon) — " + "; ".join(parts) + ".")
     add("")
 
     add("## 7. Analyse des erreurs")

@@ -192,6 +192,13 @@ are offered as downloads; only graphs generated in the current browser session
 are embedded as live HTML. API keys can be entered in the sidebar and are
 applied only while a call is running, then removed from the process environment.
 
+The **Graph** tab uses a deterministic package -> file -> symbol drill-down
+instead of a force layout. It opens on package cards, then file cards, then the
+file's classes, module and functions; long classes wrap their methods into
+columns. Positions are fixed, the view refits on each step, and calls, imports
+and inheritance stay hidden until **Relations** is enabled, so the graph never
+drifts or turns into a hairball. Search jumps to and highlights any symbol.
+
 Both `run`/`local` and `ui` require real provider keys and reject
 `mock/mock-v1`.
 

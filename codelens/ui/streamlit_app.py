@@ -295,11 +295,11 @@ def _render_graph_inline(
         from streamlit.components.v1 import html as component_html
 
         st.caption(
-            "One interactive Pyvis graph with every file, module, class and "
-            "function. Packages start collapsed: click a package, then a file, "
-            "to open its symbols. Hover for signatures and relations, search to "
-            "jump to a symbol, drag to pan, scroll to zoom; Expand all shows the "
-            "complete graph."
+            "A focused Pyvis map with every file, module, class and function. "
+            "It opens on package cards; click a package, then a file, to reveal "
+            "its symbols. Click a class or module to show its members, toggle "
+            "Relations to see calls/imports/inheritance, or search to jump "
+            "straight to a symbol. Layout stays frozen and readable at every step."
         )
         component_html(raw, height=760, scrolling=True)
 

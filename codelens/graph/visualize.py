@@ -1,16 +1,19 @@
 """Render a repository graph as a self-contained interactive HTML page.
 
 This keeps the original Pyvis/vis-network renderer, but replaces the drifting
-force layout with a deterministic package -> file -> symbol drill-down:
+force layout with a deterministic, in-place expandable tree:
 
-* the first view shows one card per package;
-* clicking a package reveals one card per file;
-* clicking a file reveals its classes, module and functions;
-* calls, imports and inheritance are opt-in and only shown inside a view.
+* every package card stays visible at the top;
+* expanding a package grows its file cards underneath it, in place;
+* expanding a file grows its classes, module and functions underneath it;
+* expanding a class or module reveals its members in wrapped columns.
 
-Every visible node is placed on an explicit grid, so the page cannot turn into
-a hairball as it grows.  It runs entirely offline: vis-network is inlined by
-Pyvis, and no CDN asset is loaded.
+Children are grouped directly under their parent with generous spacing, so the
+graph grows outward in a tidy, readable way instead of replacing the view or
+turning into a hairball.  Calls, imports and inheritance are opt-in and can be
+filtered per kind.  Everything is placed on explicit coordinates, so nothing
+drifts.  The page runs entirely offline: vis-network is inlined by Pyvis, and
+no CDN asset is loaded.
 """
 
 from __future__ import annotations
@@ -217,8 +220,8 @@ def _build_tree(
     """Turn the flat graph into an explicit package -> file -> symbol tree.
 
     The page never guesses the hierarchy in JavaScript: every level, label and
-    child is precomputed here so navigation is deterministic and each view can
-    be laid out on a tidy grid.
+    child is precomputed here so expansion is deterministic and each branch can
+    be laid out on a tidy grid next to its parent.
     """
 
     children: dict[str, list[str]] = defaultdict(list)
@@ -344,8 +347,10 @@ def _aggregate_relations(
 ) -> dict[str, list[dict[str, Any]]]:
     """Aggregate real relations between packages and between files.
 
-    The graph tab keeps these edges hidden until the reader asks for them, so
-    the default view is pure hierarchy rather than a hairball.
+    The page keeps these edges hidden until the reader asks for them, so the
+    default view is pure hierarchy rather than a hairball.  When both ends of a
+    relation are expanded the page switches to the finer file/symbol edge, so
+    the same relation is never drawn twice.
     """
 
     package_counts: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
@@ -608,6 +613,8 @@ def _node_title(node: dict[str, Any]) -> str:
                 + _esc(", ".join(values))
                 + more
             )
+    if kind in ("class", "module"):
+        parts.append("<i>Click to show or hide its members</i>")
     return "<br>".join(parts)
 
 
@@ -699,7 +706,7 @@ def _build_network(model: dict[str, Any]) -> Network:
                 f"{_plural(package['symbol_count'], 'symbol')}<br>"
                 f"{_plural(package['class_count'], 'class', 'classes')} · "
                 f"{_plural(package['function_count'], 'function')}"
-                "<br><i>Click to open this package</i>"
+                "<br><i>Click to expand this package in place</i>"
             ),
             shape="box",
             shapeProperties={"borderRadius": 12},
@@ -736,7 +743,7 @@ def _build_network(model: dict[str, Any]) -> Network:
                     f"{_plural(file['class_count'], 'class', 'classes')} · "
                     f"{_plural(file['method_count'], 'method')} · "
                     f"{_plural(file['function_count'], 'function')}"
-                    "<br><i>Click to open this file</i>"
+                    "<br><i>Click to expand this file in place</i>"
                 ),
                 shape="box",
                 shapeProperties={"borderRadius": 10},
@@ -763,7 +770,19 @@ def _build_network(model: dict[str, Any]) -> Network:
                 package=package["name"],
                 file=file["path"],
             )
-            # Tree edges are only used inside a file view.
+            # Tree edges grow the hierarchy in place: package -> file,
+            # file -> class/module, class/module -> member.
+            net.add_edge(
+                package["id"],
+                file["id"],
+                id=_meta_tree_edge(package["id"], file["id"]),
+                kind="TREE",
+                hidden=True,
+                width=1.6,
+                color={"color": "#cbd5e1", "highlight": "#64748b", "hover": "#94a3b8"},
+                arrows={"to": {"enabled": False}},
+                smooth={"enabled": True, "type": "continuous", "roundness": 0.08},
+            )
             for item in file["classes"]:
                 net.add_edge(
                     file["id"],
@@ -813,8 +832,22 @@ def _build_network(model: dict[str, Any]) -> Network:
                         arrows={"to": {"enabled": False}},
                         smooth={"enabled": True, "type": "continuous", "roundness": 0.1},
                     )
+            elif file["functions"]:
+                # No module node: functions hang directly off the file card.
+                for function in file["functions"]:
+                    net.add_edge(
+                        file["id"],
+                        function["id"],
+                        id=_meta_tree_edge(file["id"], function["id"]),
+                        kind="TREE",
+                        hidden=True,
+                        width=1.2,
+                        color={"color": "#dbe3ef", "highlight": "#64748b", "hover": "#94a3b8"},
+                        arrows={"to": {"enabled": False}},
+                        smooth={"enabled": True, "type": "continuous", "roundness": 0.1},
+                    )
 
-    # Aggregated architecture edges, hidden until the Relations switch is on.
+    # Aggregated architecture edges, hidden until relations are enabled.
     for level in ("packages", "files"):
         for relation in model["relations"][level]:
             kind = relation["rel_kind"]
@@ -855,13 +888,36 @@ def _build_network(model: dict[str, Any]) -> Network:
                 }
             )
         elif kind == "CALLS":
-            options.update({"width": 1.2, "dashes": [6, 3]})
+            options.update(
+                {
+                    "width": 1.5,
+                    "color": {"color": color, "highlight": "#0f172a", "hover": color},
+                    "arrows": {"to": {"enabled": True, "scaleFactor": 0.62}},
+                }
+            )
         elif kind == "IMPORTS":
-            options.update({"width": 1.1, "dashes": [2, 4]})
+            options.update(
+                {
+                    "width": 1.4,
+                    "dashes": [7, 4],
+                    "arrows": {"to": {"enabled": True, "scaleFactor": 0.58}},
+                }
+            )
         elif kind == "INHERITS":
-            options.update({"width": 1.7})
+            options.update(
+                {
+                    "width": 2.1,
+                    "arrows": {"to": {"enabled": True, "scaleFactor": 0.7}},
+                }
+            )
         else:
             options.update({"width": 1.0})
+        options["font"] = {
+            "size": 10,
+            "color": "#475569",
+            "strokeWidth": 3,
+            "strokeColor": "#ffffff",
+        }
         net.add_edge(edge["source"], edge["target"], **options)
     return net
 
@@ -884,8 +940,8 @@ def _header_html(repo: str, model: dict[str, Any]) -> str:
         "<div class='cl-title'>"
         "<span class='cl-badge'>Interactive map</span>"
         f"<h1>{_esc(_short(repo, 70))}</h1>"
-        "<p>Move from packages to files to symbols. Relations stay hidden until "
-        "you ask for them, so every view stays readable.</p>"
+        "<p>Expand in place: packages stay on top, their files grow underneath, "
+        "then symbols and members. Links are opt-in and filterable.</p>"
         "</div>"
         f"{_stats_html(model)}"
         "</header>"
@@ -895,11 +951,10 @@ def _header_html(repo: str, model: dict[str, Any]) -> str:
 def _toolbar_html(model: dict[str, Any]) -> str:
     return (
         "<div class='cl-bar'>"
-        "<button id='cl-back' class='cl-btn cl-back' type='button' "
-        "title='Go up one level' disabled>&#8592; Back</button>"
-        "<nav id='cl-breadcrumb' class='cl-breadcrumb' aria-label='Graph location'>"
-        "<button class='cl-crumb cl-crumb-root is-current' type='button' "
-        "data-level='overview'>Packages</button></nav>"
+        "<button id='cl-collapse' class='cl-btn cl-collapse' type='button' "
+        "title='Collapse every expanded branch' disabled>Collapse all</button>"
+        "<div id='cl-scope' class='cl-scope' title='What is currently visible'>"
+        "<b>0</b> expanded</div>"
         "<div class='cl-search'>"
         "<span class='cl-search-icon' aria-hidden='true'>&#9906;</span>"
         "<input id='cl-search' type='search' autocomplete='off' "
@@ -907,8 +962,24 @@ def _toolbar_html(model: dict[str, Any]) -> str:
         "<div id='cl-results' class='cl-results' role='listbox' hidden></div>"
         "</div>"
         "<div class='cl-actions'>"
-        "<label class='cl-toggle' title='Show calls, imports and inheritance for this view'>"
-        "<input type='checkbox' id='cl-relations'> Relations</label>"
+        "<div class='cl-relwrap'>"
+        "<button id='cl-relations' class='cl-btn cl-relbtn' type='button' "
+        "aria-expanded='false' aria-controls='cl-relpanel' "
+        "title='Show and filter calls, imports and inheritance'>"
+        "Relations <span id='cl-rel-badge' class='cl-rel-badge'>off</span></button>"
+        "<div id='cl-relpanel' class='cl-relpanel' hidden>"
+        "<div class='cl-relpanel-title'>Show links</div>"
+        "<label class='cl-relopt'><input type='checkbox' data-rel='CALLS'>"
+        "<i class='cl-line calls'></i><span>Calls</span></label>"
+        "<label class='cl-relopt'><input type='checkbox' data-rel='IMPORTS'>"
+        "<i class='cl-line imports'></i><span>Imports</span></label>"
+        "<label class='cl-relopt'><input type='checkbox' data-rel='INHERITS'>"
+        "<i class='cl-line inherits'></i><span>Inherits</span></label>"
+        "<label class='cl-relopt'><input type='checkbox' id='cl-rel-labels' checked>"
+        "<span>Edge labels</span></label>"
+        "<button id='cl-rel-clear' class='cl-relclear' type='button'>Hide all links</button>"
+        "</div>"
+        "</div>"
         "<label class='cl-toggle' title='Show or hide node names'>"
         "<input type='checkbox' id='cl-labels' checked> Labels</label>"
         "<button id='cl-fit' class='cl-btn cl-icon' type='button' "
@@ -928,7 +999,10 @@ def _toolbar_html(model: dict[str, Any]) -> str:
         "<span><i class='cl-sw hex'></i>class</span>"
         "<span><i class='cl-sw pill'></i>function</span>"
         "<span class='cl-legend-sep'></span>"
-        "<span class='cl-legend-note'>Relations off by default</span>"
+        "<span class='cl-relkey' data-rel-key='CALLS'><i class='cl-line calls'></i>calls</span>"
+        "<span class='cl-relkey' data-rel-key='IMPORTS'><i class='cl-line imports'></i>imports</span>"
+        "<span class='cl-relkey' data-rel-key='INHERITS'><i class='cl-line inherits'></i>inherits</span>"
+        "<span id='cl-legend-note' class='cl-legend-note'>Links off by default</span>"
         "</div>"
         "<aside id='cl-detail' aria-live='polite' aria-label='Symbol details'>"
         "<button id='cl-detail-close' class='cl-close' type='button' "
@@ -936,8 +1010,9 @@ def _toolbar_html(model: dict[str, Any]) -> str:
         "<div id='cl-detail-body'></div>"
         "</aside>"
         "<div id='cl-ripple' aria-hidden='true'></div>"
-        "<div id='cl-hint'><b>Click a card</b> to drill down &middot; Back "
-        "returns one level &middot; search jumps to a symbol.</div>"
+        "<div id='cl-hint'><b>Click a package</b> to grow its files in place "
+        "&middot; a file for symbols &middot; a class for methods "
+        "&middot; Relations adds filterable links.</div>"
     )
 
 
@@ -969,27 +1044,19 @@ body{display:flex;flex-direction:column;overflow:hidden;background:var(--bg);
 .cl-bar{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:8px 16px;
   background:var(--card);border-bottom:1px solid var(--line);z-index:7;
   box-shadow:0 2px 10px rgba(15,23,42,.04);flex-wrap:nowrap}
-.cl-back{padding:0 11px 0 9px}
 .cl-btn{height:32px;padding:0 11px;border:1px solid var(--line);border-radius:8px;
   background:#fff;color:#334155;font:inherit;font-size:12px;cursor:pointer;
   white-space:nowrap;transition:background .15s,border-color .15s,transform .1s,box-shadow .15s}
 .cl-btn:hover{border-color:#94a3b8;background:#f8fafc}
 .cl-btn:active{transform:translateY(1px)}
 .cl-btn:disabled{opacity:.42;cursor:default;background:#f8fafc}
+.cl-btn.primary{background:#4f46e5;border-color:#4f46e5;color:#fff}
+.cl-btn.primary:hover{background:#4338ca;border-color:#4338ca}
 .cl-icon{width:32px;padding:0;font-size:15px;line-height:1;color:#475569}
 .cl-zoomgroup{display:inline-flex;border:1px solid var(--line);border-radius:8px;
   overflow:hidden;background:#fff}
 .cl-zoomgroup .cl-btn{border:0;border-radius:0}
 .cl-zoomgroup .cl-btn + .cl-btn{border-left:1px solid var(--line)}
-.cl-breadcrumb{display:flex;align-items:center;gap:1px;flex:0 1 auto;min-width:0;
-  max-width:34%;overflow:hidden;background:#f8fafc;border:1px solid var(--line);
-  border-radius:9px;padding:3px 5px}
-.cl-crumb{border:0;background:transparent;font:inherit;font-size:12px;color:#475569;
-  padding:3px 7px;border-radius:6px;cursor:pointer;white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis;max-width:170px}
-.cl-crumb:hover{background:#eef2ff;color:#1d4ed8}
-.cl-crumb.is-current{color:#0f172a;font-weight:600;cursor:default}
-.cl-crumb-sep{color:#cbd5e1;font-size:11px;flex:0 0 auto}
 .cl-search{position:relative;flex:1 1 220px;max-width:340px;min-width:150px}
 .cl-search-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);
   color:#94a3b8;font-size:13px;pointer-events:none}
@@ -1033,6 +1100,44 @@ body{display:flex;flex-direction:column;overflow:hidden;background:var(--bg);
   clip-path:polygon(25% 4%,75% 4%,100% 50%,75% 96%,25% 96%,0 50%)}
 .cl-sw.pill{width:14px;height:8px;border-radius:999px;background:#eef2ff;
   border:1px solid #2563eb}
+.cl-collapse{font-weight:600;color:#334155}
+.cl-scope{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;
+  font-size:11px;color:#64748b;background:#f8fafc;border:1px solid var(--line);
+  border-radius:999px;padding:5px 10px}
+.cl-scope b{color:#0f172a;font-size:12px}
+.cl-relwrap{position:relative;display:inline-flex}
+.cl-relbtn{display:inline-flex;align-items:center;gap:6px}
+.cl-relbtn.is-on{border-color:#a5b4fc;background:#eef2ff;color:#3730a3}
+.cl-rel-badge{display:inline-block;font-size:9.5px;font-weight:600;
+  letter-spacing:.03em;text-transform:uppercase;color:#64748b;
+  background:#f1f5f9;border-radius:999px;padding:2px 6px}
+.cl-relbtn.is-on .cl-rel-badge{color:#fff;background:#4f46e5}
+.cl-relpanel{position:absolute;right:0;top:calc(100% + 8px);width:210px;
+  background:#fff;border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 20px 44px rgba(15,23,42,.2);padding:10px;z-index:40}
+.cl-relpanel[hidden]{display:none}
+.cl-relpanel-title{font-size:10px;letter-spacing:.08em;text-transform:uppercase;
+  color:#94a3b8;margin:1px 2px 8px}
+.cl-relopt{display:flex;align-items:center;gap:8px;padding:6px 6px;border-radius:8px;
+  font-size:12px;color:#334155;cursor:pointer;user-select:none}
+.cl-relopt:hover{background:#f8fafc}
+.cl-relopt input{margin:0;accent-color:var(--accent)}
+.cl-relopt span{flex:1 1 auto}
+.cl-line{display:inline-block;width:24px;height:0;border-top-width:3px;
+  border-top-style:solid;vertical-align:2px;flex:0 0 auto}
+.cl-line.calls{border-top-color:#2563eb}
+.cl-line.imports{border-top-color:#d97706;border-top-style:dashed}
+.cl-line.inherits{border-top-color:#16a34a;border-top-width:4px}
+.cl-relkey{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.cl-relkey.is-off{opacity:.35}
+.cl-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;
+  vertical-align:1px}
+.cl-dot.calls{background:#2563eb}
+.cl-dot.imports{background:#d97706}
+.cl-dot.inherits{background:#16a34a}
+.cl-relclear{margin-top:8px;width:100%;border:1px solid var(--line);border-radius:8px;
+  background:#f8fafc;color:#475569;font:inherit;font-size:11.5px;padding:6px;cursor:pointer}
+.cl-relclear:hover{background:#f1f5f9}
 body>.card{flex:1 1 auto;min-height:0;width:100%!important;border:0!important;
   background:transparent!important;display:flex;float:none!important}
 body>.card>.card-body#mynetwork{flex:1 1 auto;width:100%!important;height:100%!important;
@@ -1095,14 +1200,13 @@ body>.card>.card-body#mynetwork{flex:1 1 auto;width:100%!important;height:100%!i
 #cl-empty b{color:var(--ink);font-size:16px}
 @media(max-width:1000px){
   .cl-title p{display:none}
-  .cl-breadcrumb{max-width:27%}
   .cl-status{display:none}
 }
 @media(max-width:780px){
   .cl-head{padding:10px 12px}
   .cl-bar{padding:7px 12px;flex-wrap:wrap}
   .cl-search{order:4;flex-basis:100%;max-width:none}
-  .cl-breadcrumb{max-width:50%}
+  .cl-scope{display:none}
   .cl-actions{gap:4px}
   .cl-legend-card{display:none}
   #cl-detail{top:150px;right:8px;bottom:8px;width:min(352px,calc(100vw - 16px))}
@@ -1147,8 +1251,10 @@ tree.packages.forEach(pkg => {
     file.classes.forEach(cls => {
       classById.set(cls.id, cls);
       ownerFile.set(cls.id, file);
-      (cls.methods || []).forEach(method => ownerClass.set(method.id, cls.id));
-      (cls.methods || []).forEach(method => ownerFile.set(method.id, file));
+      (cls.methods || []).forEach(method => {
+        ownerClass.set(method.id, cls.id);
+        ownerFile.set(method.id, file);
+      });
     });
     if (file.module) {
       moduleById.set(file.module.id, file.module);
@@ -1158,46 +1264,79 @@ tree.packages.forEach(pkg => {
   });
 });
 
-const REL_KINDS = new Set(['CALLS', 'IMPORTS', 'INHERITS']);
+const REL_KINDS = ['CALLS', 'IMPORTS', 'INHERITS'];
+const REL_COLORS = { CALLS: '#2563eb', IMPORTS: '#d97706', INHERITS: '#16a34a', MIXED: '#7c3aed' };
+const REL_LABELS = { CALLS: 'calls', IMPORTS: 'imports', INHERITS: 'inherits' };
+const KIND_COLORS = { package: '#4f46e5', file: '#64748b', module: '#d97706', class: '#16a34a', function: '#2563eb' };
 const LABEL_SIZE = { package: 14, file: 12.5, module: 12.5, class: 12.5, function: 12 };
+
+// Layout constants. Children sit close to their parent; sibling groups are
+// separated by generous gaps so an expanded tree still reads as tidy clusters.
+const SZ = {
+  package: { w: 244, h: 74 },
+  file: { w: 216, h: 60 },
+  symbol: { w: 172, h: 44 },
+  member: { w: 172, h: 34 },
+};
+const CELL = { memberX: 184, memberY: 50 };
+const GAP = {
+  symbolX: 60, symbolY: 72,
+  fileX: 48, fileY: 56,
+  packageX: 96, packageY: 78,
+  level: 92,
+  groupRow: 54,
+};
+const MAX_FILE_COLS = 5;
+const GROUP_COLS = 3;
+const MAX_ROW_WIDTH = 4400;
+
 const state = {
-  level: 'overview',
-  packageName: null,
-  filePath: null,
-  relations: false,
-  labels: true,
+  expandedPackages: new Set(),
+  expandedFiles: new Set(),
   expanded: new Set(),
+  relations: new Set(),
+  edgeLabels: true,
+  labels: true,
   selected: null,
 };
 const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 const statusEl = document.getElementById('cl-status');
+const scopeEl = document.getElementById('cl-scope');
 const searchEl = document.getElementById('cl-search');
 const resultsEl = document.getElementById('cl-results');
 const detail = document.getElementById('cl-detail');
 const detailBody = document.getElementById('cl-detail-body');
 const detailClose = document.getElementById('cl-detail-close');
-const breadcrumb = document.getElementById('cl-breadcrumb');
-const backBtn = document.getElementById('cl-back');
-const relationsEl = document.getElementById('cl-relations');
+const relationsBtn = document.getElementById('cl-relations');
+const relationsPanel = document.getElementById('cl-relpanel');
+const relationInputs = Array.from(document.querySelectorAll('#cl-relpanel input[data-rel]'));
+const relationLabelsInput = document.getElementById('cl-rel-labels');
+const relationClear = document.getElementById('cl-rel-clear');
+const collapseBtn = document.getElementById('cl-collapse');
 const hintEl = document.getElementById('cl-hint');
 const rippleLayer = document.getElementById('cl-ripple');
+const legendNote = document.getElementById('cl-legend-note');
 let searchTimer = null;
 let hintTimer = null;
 let viewToken = 0;
 let activeView = null;
 
+const fileAggByPair = new Map();
+const pkgAggByPair = new Map();
+(model.relations.files || []).forEach(rel => fileAggByPair.set(rel.source + '|' + rel.target, rel));
+(model.relations.packages || []).forEach(rel => pkgAggByPair.set(rel.source + '|' + rel.target, rel));
+
 function esc(value) {
-  return String(value == null ? '' : value).replace(/[&<>"']/g, char => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]
-  ));
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function treeEdgeId(parent, child) {
   return 'meta:tree:' + parent + '->' + child;
-}
-
-function packageLabel(pkg) {
-  return pkg === '(root)' ? 'root' : pkg;
 }
 
 function setStatus(text) {
@@ -1208,11 +1347,15 @@ function countLabel(count, one, many) {
   return count + ' ' + (count === 1 ? one : (many || one + 's'));
 }
 
+function packageLabel(pkg) {
+  return pkg === '(root)' ? 'root' : pkg;
+}
+
 function showHint() {
   if (!hintEl) return;
   hintEl.classList.add('show');
   window.clearTimeout(hintTimer);
-  hintTimer = window.setTimeout(hideHint, 9000);
+  hintTimer = window.setTimeout(hideHint, 11000);
 }
 
 function hideHint() {
@@ -1259,98 +1402,6 @@ function isVisible(id) {
   return !!node && !node.hidden;
 }
 
-function currentView() {
-  if (state.level === 'overview') {
-    return {
-      level: 'overview',
-      nodes: tree.packages.map(pkg => pkg.id),
-      treeEdges: [],
-      packageName: null,
-      package: null,
-      file: null,
-    };
-  }
-  if (state.level === 'package') {
-    const pkg = packageByName.get(state.packageName);
-    if (!pkg) return currentViewOverview();
-    return {
-      level: 'package',
-      nodes: pkg.files.map(file => file.id),
-      treeEdges: [],
-      packageName: pkg.name,
-      package: pkg,
-      file: null,
-    };
-  }
-  const file = fileByPath.get(state.filePath);
-  if (!file) return currentViewOverview();
-  const ids = [file.id];
-  const treeEdges = [];
-  file.classes.forEach(cls => {
-    ids.push(cls.id);
-    treeEdges.push(treeEdgeId(file.id, cls.id));
-    if (state.expanded.has(cls.id)) {
-      cls.methods.forEach(method => {
-        ids.push(method.id);
-        treeEdges.push(treeEdgeId(cls.id, method.id));
-      });
-    }
-  });
-  if (file.functions.length) {
-    if (file.module) {
-      ids.push(file.module.id);
-      treeEdges.push(treeEdgeId(file.id, file.module.id));
-      if (state.expanded.has(file.module.id)) {
-        file.functions.forEach(fn => {
-          ids.push(fn.id);
-          treeEdges.push(treeEdgeId(file.module.id, fn.id));
-        });
-      }
-    } else {
-      file.functions.forEach(fn => {
-        ids.push(fn.id);
-        treeEdges.push(treeEdgeId(file.id, fn.id));
-      });
-    }
-  }
-  return {
-    level: 'file',
-    nodes: ids,
-    treeEdges,
-    packageName: file.package,
-    package: packageByName.get(file.package),
-    file,
-  };
-}
-
-function currentViewOverview() {
-  return {
-    level: 'overview',
-    nodes: tree.packages.map(pkg => pkg.id),
-    treeEdges: [],
-    packageName: null,
-    package: null,
-    file: null,
-  };
-}
-
-function gridPositions(items, gapX, gapY, maxCols) {
-  const count = items.length;
-  const cols = Math.max(1, Math.min(maxCols || 4, Math.ceil(Math.sqrt(count * 1.35))));
-  const rows = Math.ceil(count / cols);
-  const positions = {};
-  items.forEach((item, index) => {
-    const row = Math.floor(index / cols);
-    const col = index % cols;
-    const inRow = Math.min(cols, count - row * cols);
-    positions[item.id] = {
-      x: (col - (inRow - 1) / 2) * gapX,
-      y: (row - (rows - 1) / 2) * gapY,
-    };
-  });
-  return positions;
-}
-
 function memberColumns(count) {
   if (count <= 6) return 1;
   if (count <= 12) return 2;
@@ -1358,72 +1409,347 @@ function memberColumns(count) {
   return 4;
 }
 
-function placeMembers(positions, members, centerX, startY) {
-  if (!members.length) return;
+function memberGrid(members) {
   const cols = memberColumns(members.length);
-  const gapX = 180;
-  const gapY = 48;
+  const rows = Math.ceil(members.length / cols);
+  return { cols, rows, width: cols * CELL.memberX, height: rows * CELL.memberY };
+}
+
+function placeMemberGrid(members, centerX, top, out) {
+  if (!members.length) return;
+  const grid = memberGrid(members);
   members.forEach((member, index) => {
-    const row = Math.floor(index / cols);
-    const col = index % cols;
-    const inRow = Math.min(cols, members.length - row * cols);
-    positions[member.id] = {
-      x: centerX + (col - (inRow - 1) / 2) * gapX,
-      y: startY + row * gapY,
+    const row = Math.floor(index / grid.cols);
+    const col = index % grid.cols;
+    const inRow = Math.min(grid.cols, members.length - row * grid.cols);
+    out[member.id] = {
+      x: centerX + (col - (inRow - 1) / 2) * CELL.memberX,
+      y: top + CELL.memberY / 2 + row * CELL.memberY,
     };
   });
 }
 
-function filePositions(file) {
-  const positions = {};
-  positions[file.id] = { x: 0, y: -190 };
+function measureSymbol(node, members) {
+  const open = state.expanded.has(node.id);
+  const grid = open ? memberGrid(members) : null;
+  return {
+    node, members, open,
+    width: Math.max(SZ.symbol.w, grid ? grid.width : 0),
+    height: SZ.symbol.h + (open ? GAP.symbolY + grid.height : 0),
+    render(centerX, top, out) {
+      if (node) out[node.id] = { x: centerX, y: top + SZ.symbol.h / 2 };
+      if (open) placeMemberGrid(members, centerX, top + SZ.symbol.h + GAP.symbolY, out);
+    },
+  };
+}
 
-  const groups = [];
-  file.classes.forEach(cls => groups.push({
-    kind: 'class',
-    node: cls,
-    members: cls.methods || [],
-    expanded: state.expanded.has(cls.id),
-  }));
-  if (file.functions.length) {
-    if (file.module) {
-      groups.push({
-        kind: 'module',
-        node: { id: file.module.id, label: file.module.label },
-        members: file.functions,
-        expanded: state.expanded.has(file.module.id),
-      });
-    } else {
-      groups.push({
-        kind: 'functions',
-        node: null,
-        members: file.functions,
-        expanded: true,
-      });
-    }
+function measurePlainFunctions(functions) {
+  const grid = memberGrid(functions);
+  return {
+    node: null, members: functions, open: true,
+    width: Math.max(SZ.symbol.w, grid.width),
+    height: grid.height,
+    render(centerX, top, out) {
+      placeMemberGrid(functions, centerX, top, out);
+    },
+  };
+}
+
+function chunk(items, size) {
+  const rows = [];
+  for (let i = 0; i < items.length; i += size) rows.push(items.slice(i, i + size));
+  return rows;
+}
+
+function measureFile(file) {
+  const open = state.expandedFiles.has(file.path);
+  if (!open) {
+    return {
+      file, open,
+      width: SZ.file.w, height: SZ.file.h,
+      render(centerX, top, out) {
+        out[file.id] = { x: centerX, y: top + SZ.file.h / 2 };
+      },
+    };
   }
+  const groups = (file.classes || []).map(cls => measureSymbol(cls, cls.methods || []));
+  if ((file.functions || []).length) {
+    if (file.module) groups.push(measureSymbol(file.module, file.functions));
+    else groups.push(measurePlainFunctions(file.functions));
+  }
+  const rows = chunk(groups, GROUP_COLS);
+  const rowWidths = rows.map(row =>
+    row.reduce((sum, group) => sum + group.width, 0) + GAP.symbolX * Math.max(0, row.length - 1));
+  const rowHeights = rows.map(row => Math.max(0, ...row.map(group => group.height)));
+  const gridWidth = Math.max(0, ...rowWidths);
+  const gridHeight = rowHeights.reduce((sum, height) => sum + height, 0) +
+    GAP.groupRow * Math.max(0, rows.length - 1);
+  return {
+    file, open, groups, rows,
+    width: Math.max(SZ.file.w, gridWidth),
+    height: SZ.file.h + GAP.level + gridHeight,
+    render(centerX, top, out) {
+      out[file.id] = { x: centerX, y: top + SZ.file.h / 2 };
+      let y = top + SZ.file.h + GAP.level;
+      rows.forEach((row, rowIndex) => {
+        let x = centerX - rowWidths[rowIndex] / 2;
+        row.forEach(group => {
+          group.render(x + group.width / 2, y, out);
+          x += group.width + GAP.symbolX;
+        });
+        y += rowHeights[rowIndex] + GAP.groupRow;
+      });
+    },
+  };
+}
 
-  const groupGap = 70;
-  const widths = groups.map(group => {
-    const cols = group.expanded ? memberColumns(group.members.length) : 1;
-    return Math.max(150, cols * 180);
+function fileGridColumns(count) {
+  return Math.max(1, Math.min(MAX_FILE_COLS, Math.round(Math.sqrt(count * 1.8))));
+}
+
+function measurePackage(pkg) {
+  const open = state.expandedPackages.has(pkg.name);
+  const files = pkg.files || [];
+  if (!open || !files.length) {
+    return {
+      pkg, open, boxes: [],
+      width: SZ.package.w, height: SZ.package.h,
+      render(centerX, top, out) {
+        out[pkg.id] = { x: centerX, y: top + SZ.package.h / 2 };
+      },
+    };
+  }
+  const boxes = files.map(measureFile);
+  const cols = fileGridColumns(files.length);
+  const rows = Math.ceil(files.length / cols);
+  const colWidths = new Array(cols).fill(0);
+  boxes.forEach((box, index) => {
+    const col = index % cols;
+    colWidths[col] = Math.max(colWidths[col], box.width);
   });
-  const totalWidth = widths.reduce((sum, width) => sum + width, 0) +
-    groupGap * Math.max(0, groups.length - 1);
-  let cursor = -totalWidth / 2;
+  const rowHeights = new Array(rows).fill(0);
+  boxes.forEach((box, index) => {
+    const row = Math.floor(index / cols);
+    rowHeights[row] = Math.max(rowHeights[row], box.height);
+  });
+  const gridWidth = colWidths.reduce((sum, width) => sum + width, 0) +
+    GAP.fileX * Math.max(0, cols - 1);
+  const gridHeight = rowHeights.reduce((sum, height) => sum + height, 0) +
+    GAP.fileY * Math.max(0, rows - 1);
+  return {
+    pkg, open, boxes,
+    width: Math.max(SZ.package.w, gridWidth),
+    height: SZ.package.h + GAP.level + gridHeight,
+    render(centerX, top, out) {
+      out[pkg.id] = { x: centerX, y: top + SZ.package.h / 2 };
+      const left = centerX - gridWidth / 2;
+      const colCenters = [];
+      let x = left;
+      colWidths.forEach(width => {
+        colCenters.push(x + width / 2);
+        x += width + GAP.fileX;
+      });
+      const rowTops = [];
+      let y = top + SZ.package.h + GAP.level;
+      rowHeights.forEach(height => {
+        rowTops.push(y);
+        y += height + GAP.fileY;
+      });
+      boxes.forEach((box, index) => {
+        const row = Math.floor(index / cols);
+        const col = index % cols;
+        box.render(colCenters[col], rowTops[row], out);
+      });
+    },
+  };
+}
 
-  groups.forEach((group, index) => {
-    const width = widths[index];
-    const centerX = cursor + width / 2;
-    if (group.node) {
-      positions[group.node.id] = { x: centerX, y: 0 };
+function flowRows(items, gapX, gapY, maxWidth) {
+  const rows = [];
+  let row = [];
+  let width = 0;
+  items.forEach(item => {
+    const extra = row.length ? gapX + item.width : item.width;
+    if (row.length && width + extra > maxWidth) {
+      rows.push({ items: row, width });
+      row = [];
+      width = 0;
     }
-    if (group.expanded) {
-      placeMembers(positions, group.members, centerX, group.node ? 78 : 30);
-    }
-    cursor += width + groupGap;
+    if (row.length) width += gapX;
+    row.push(item);
+    width += item.width;
+  });
+  if (row.length) rows.push({ items: row, width });
+  const placed = [];
+  let top = 0;
+  rows.forEach(entry => {
+    const height = Math.max(0, ...entry.items.map(item => item.height));
+    let x = -entry.width / 2;
+    const centers = entry.items.map(item => {
+      const center = x + item.width / 2;
+      x += item.width + gapX;
+      return center;
+    });
+    placed.push({ items: entry.items, centers, top, height });
+    top += height + gapY;
+  });
+  return placed;
+}
+
+function buildLayout() {
+  const positions = {};
+  const boxes = tree.packages.map(measurePackage);
+  flowRows(boxes, GAP.packageX, GAP.packageY, MAX_ROW_WIDTH).forEach(row => {
+    row.items.forEach((box, index) => box.render(row.centers[index], row.top, positions));
   });
   return positions;
+}
+
+function visibleNodeIds() {
+  const visible = new Set();
+  tree.packages.forEach(pkg => {
+    visible.add(pkg.id);
+    if (!state.expandedPackages.has(pkg.name)) return;
+    pkg.files.forEach(file => {
+      visible.add(file.id);
+      if (!state.expandedFiles.has(file.path)) return;
+      file.classes.forEach(cls => {
+        visible.add(cls.id);
+        if (state.expanded.has(cls.id)) {
+          (cls.methods || []).forEach(method => visible.add(method.id));
+        }
+      });
+      if (file.functions.length) {
+        if (file.module) {
+          visible.add(file.module.id);
+          if (state.expanded.has(file.module.id)) {
+            file.functions.forEach(fn => visible.add(fn.id));
+          }
+        } else {
+          file.functions.forEach(fn => visible.add(fn.id));
+        }
+      }
+    });
+  });
+  return visible;
+}
+
+function visibleTreeEdges(visible) {
+  const ids = new Set();
+  tree.packages.forEach(pkg => {
+    if (!state.expandedPackages.has(pkg.name)) return;
+    pkg.files.forEach(file => {
+      if (visible.has(pkg.id) && visible.has(file.id)) ids.add(treeEdgeId(pkg.id, file.id));
+      if (!state.expandedFiles.has(file.path)) return;
+      file.classes.forEach(cls => {
+        if (visible.has(file.id) && visible.has(cls.id)) ids.add(treeEdgeId(file.id, cls.id));
+        if (state.expanded.has(cls.id)) {
+          (cls.methods || []).forEach(method => {
+            if (visible.has(cls.id) && visible.has(method.id)) {
+              ids.add(treeEdgeId(cls.id, method.id));
+            }
+          });
+        }
+      });
+      if (file.functions.length) {
+        if (file.module) {
+          if (visible.has(file.id) && visible.has(file.module.id)) {
+            ids.add(treeEdgeId(file.id, file.module.id));
+          }
+          if (state.expanded.has(file.module.id)) {
+            file.functions.forEach(fn => {
+              if (visible.has(file.module.id) && visible.has(fn.id)) {
+                ids.add(treeEdgeId(file.module.id, fn.id));
+              }
+            });
+          }
+        } else {
+          file.functions.forEach(fn => {
+            if (visible.has(file.id) && visible.has(fn.id)) {
+              ids.add(treeEdgeId(file.id, fn.id));
+            }
+          });
+        }
+      }
+    });
+  });
+  return ids;
+}
+
+function enabledParts(kinds) {
+  return REL_KINDS
+    .filter(kind => state.relations.has(kind) && (kinds[kind] || 0) > 0)
+    .map(kind => ({ kind, count: kinds[kind] || 0 }));
+}
+
+function relationTotal(parts) {
+  return parts.reduce((sum, part) => sum + part.count, 0);
+}
+
+function relationColor(parts) {
+  if (parts.length === 1) return REL_COLORS[parts[0].kind] || REL_COLORS.MIXED;
+  return REL_COLORS.MIXED;
+}
+
+function relationTitle(parts) {
+  return '<b>' + esc(parts.map(part => part.count + ' ' + REL_LABELS[part.kind]).join(' · ')) + '</b>';
+}
+
+function relationLabel(parts) {
+  const total = relationTotal(parts);
+  // A lone link needs no number: the line and its colour already say it.
+  if (!state.edgeLabels || total <= 1) return '';
+  const single = parts.length === 1 ? parts[0].kind : null;
+  return single ? total + ' ' + REL_LABELS[single] : String(total);
+}
+
+function computeRelations(visible) {
+  const show = new Set();
+  const updates = [];
+  model.edges.forEach(edge => {
+    if (!state.relations.has(edge.kind)) return;
+    if (!visible.has(edge.source) || !visible.has(edge.target)) return;
+    show.add(edge.id);
+  });
+  const fileCards = new Set(Array.from(visible).filter(id => id.indexOf('meta:file:') === 0));
+  fileAggByPair.forEach(rel => {
+    if (!fileCards.has(rel.source) || !fileCards.has(rel.target)) return;
+    const sourcePath = rel.source.slice('meta:file:'.length);
+    const targetPath = rel.target.slice('meta:file:'.length);
+    if (state.expandedFiles.has(sourcePath) && state.expandedFiles.has(targetPath)) return;
+    const parts = enabledParts(rel.kinds || {});
+    if (!parts.length) return;
+    show.add(rel.id);
+    const color = relationColor(parts);
+    updates.push({
+      id: rel.id,
+      label: relationLabel(parts),
+      title: relationTitle(parts),
+      color: { color, highlight: '#0f172a', hover: color },
+      width: Math.min(4.6, 1.1 + Math.sqrt(relationTotal(parts)) * 0.55),
+    });
+  });
+  const packageCards = new Set(Array.from(visible).filter(id => id.indexOf('meta:pkg:') === 0));
+  pkgAggByPair.forEach(rel => {
+    if (!packageCards.has(rel.source) || !packageCards.has(rel.target)) return;
+    const sourceName = rel.source.slice('meta:pkg:'.length);
+    const targetName = rel.target.slice('meta:pkg:'.length);
+    // When both packages are expanded their file cards carry the finer
+    // relations; keep the package-level edge only while a side is collapsed.
+    if (state.expandedPackages.has(sourceName) && state.expandedPackages.has(targetName)) return;
+    const parts = enabledParts(rel.kinds || {});
+    if (!parts.length) return;
+    show.add(rel.id);
+    const color = relationColor(parts);
+    updates.push({
+      id: rel.id,
+      label: relationLabel(parts),
+      title: relationTitle(parts),
+      color: { color, highlight: '#0f172a', hover: color },
+      width: Math.min(4.6, 1.1 + Math.sqrt(relationTotal(parts)) * 0.55),
+    });
+  });
+  return { show, updates };
 }
 
 function applyLabels() {
@@ -1434,93 +1760,43 @@ function applyLabels() {
   });
 }
 
-function applyEdgeVisibility(view, visible) {
-  const showTree = new Set(view.treeEdges);
-  const showRelations = new Set();
-  if (state.relations) {
-    if (view.level === 'file') {
-      model.edges.forEach(edge => {
-        if (!REL_KINDS.has(edge.kind)) return;
-        if (visible.has(edge.source) && visible.has(edge.target)) showRelations.add(edge.id);
-      });
-    } else {
-      const rows = view.level === 'overview' ? model.relations.packages : model.relations.files;
-      rows.forEach(relation => {
-        if (visible.has(relation.source) && visible.has(relation.target)) {
-          showRelations.add(relation.id);
-        }
-      });
-    }
+function updateChrome(visible) {
+  let openMembers = 0;
+  state.expanded.forEach(id => { if (visible.has(id)) openMembers += 1; });
+  const expandedCount = state.expandedPackages.size + state.expandedFiles.size + openMembers;
+  if (scopeEl) {
+    scopeEl.innerHTML = '<b>' + expandedCount + '</b> expanded';
+    scopeEl.title = state.expandedPackages.size + ' packages, ' +
+      state.expandedFiles.size + ' files, ' + openMembers + ' symbol groups open';
   }
-  const updates = [];
-  edges.get().forEach(edge => {
-    const show = showTree.has(edge.id) || showRelations.has(edge.id);
-    updates.push({ id: edge.id, hidden: !show });
+  if (collapseBtn) collapseBtn.disabled = expandedCount === 0;
+  const fileCount = Array.from(visible).filter(id => id.indexOf('meta:file:') === 0).length;
+  const symbolCount = Array.from(visible).filter(id => byId.has(id)).length;
+  setStatus([
+    countLabel(tree.packages.length, 'package'),
+    countLabel(fileCount, 'file'),
+    countLabel(symbolCount, 'symbol'),
+  ].join(' · '));
+  const activeKinds = REL_KINDS.filter(kind => state.relations.has(kind));
+  if (relationsBtn) {
+    relationsBtn.classList.toggle('is-on', activeKinds.length > 0);
+    relationsBtn.setAttribute('aria-expanded', String(relationsPanel ? !relationsPanel.hidden : false));
+  }
+  const badge = document.getElementById('cl-rel-badge');
+  if (badge) badge.textContent = activeKinds.length ? String(activeKinds.length) : 'off';
+  if (legendNote) legendNote.textContent = activeKinds.length ? '' : 'Links off by default';
+  document.querySelectorAll('.cl-relkey').forEach(key => {
+    key.classList.toggle('is-off', !state.relations.has(key.dataset.relKey));
   });
-  edges.update(updates);
-}
-
-function updateChrome(view) {
-  if (!breadcrumb) return;
-  let html = '<button class="cl-crumb cl-crumb-root' +
-    (view.level === 'overview' ? ' is-current' : '') +
-    '" type="button" data-level="overview">Packages</button>';
-  if (view.package) {
-    html += '<span class="cl-crumb-sep">/</span>';
-    if (view.level === 'package') {
-      html += '<span class="cl-crumb is-current">' + esc(packageLabel(view.package.name)) + '</span>';
-    } else {
-      html += '<button class="cl-crumb" type="button" data-level="package">' +
-        esc(packageLabel(view.package.name)) + '</button>';
-    }
-  }
-  if (view.file) {
-    html += '<span class="cl-crumb-sep">/</span>' +
-      '<span class="cl-crumb is-current">' + esc(view.file.label) + '</span>';
-  }
-  breadcrumb.innerHTML = html;
-  breadcrumb.querySelectorAll('button[data-level]').forEach(button => {
-    button.onclick = () => {
-      if (button.dataset.level === 'overview') openOverview();
-      else if (button.dataset.level === 'package') openPackage(view.packageName);
-    };
-  });
-  if (backBtn) backBtn.disabled = view.level === 'overview';
-  if (view.level === 'overview') {
-    setStatus(countLabel(tree.packages.length, 'package') + ' · ' +
-      countLabel(model.stats.nodes, 'node'));
-  } else if (view.level === 'package') {
-    setStatus(countLabel(view.package.file_count, 'file') + ' · ' +
-      countLabel(view.package.symbol_count, 'symbol'));
-  } else {
-    const bits = [countLabel(view.file.count, 'symbol')];
-    if (view.file.class_count) bits.push(countLabel(view.file.class_count, 'class', 'classes'));
-    if (view.file.method_count) bits.push(countLabel(view.file.method_count, 'method'));
-    if (view.file.function_count) bits.push(countLabel(view.file.function_count, 'function'));
-    setStatus(bits.join(' · '));
-  }
-  if (relationsEl) {
-    const label = relationsEl.closest('label');
-    if (label) {
-      label.title = view.level === 'overview'
-        ? 'Show package-to-package dependencies'
-        : view.level === 'package'
-        ? 'Show file-to-file dependencies in this package'
-        : 'Show calls, imports and inheritance between visible symbols';
-    }
-  }
 }
 
 function applyView(animate) {
   const token = ++viewToken;
-  const view = currentView();
-  activeView = view;
-  const visible = new Set(view.nodes);
-  const positions = view.level === 'overview'
-    ? gridPositions(view.nodes.map(id => ({ id })), 300, 180, 4)
-    : view.level === 'package'
-    ? gridPositions(view.nodes.map(id => ({ id })), 260, 140, 5)
-    : filePositions(view.file);
+  const visible = visibleNodeIds();
+  const treeEdges = visibleTreeEdges(visible);
+  const relations = computeRelations(visible);
+  const positions = buildLayout();
+  activeView = { visible, treeEdges, relations };
 
   const run = () => {
     if (token !== viewToken) return;
@@ -1539,18 +1815,27 @@ function applyView(animate) {
       nodeUpdates.push(update);
     });
     nodes.update(nodeUpdates);
-    applyEdgeVisibility(view, visible);
+
+    const showEdges = new Set(treeEdges);
+    relations.show.forEach(id => showEdges.add(id));
+    const edgeUpdates = [];
+    edges.get().forEach(edge => {
+      edgeUpdates.push({ id: edge.id, hidden: !showEdges.has(edge.id) });
+    });
+    edges.update(edgeUpdates);
+    if (relations.updates.length) edges.update(relations.updates);
+
     network.setOptions({ physics: { enabled: false } });
     applyLabels();
     network.redraw();
-    updateChrome(view);
+    updateChrome(visible);
     placeDetail();
     const ids = Array.from(visible);
     if (!ids.length) return;
     network.fit({
       nodes: ids,
       animation: {
-        duration: animate && !reduced ? 520 : 0,
+        duration: animate && !reduced ? 480 : 0,
         easingFunction: 'easeInOutCubic',
       },
     });
@@ -1565,46 +1850,74 @@ function applyView(animate) {
       window.requestAnimationFrame(() => {
         if (wrap) wrap.classList.remove('cl-fading');
       });
-    }, 90);
+    }, 80);
   } else {
     run();
   }
 }
 
-function openOverview() {
-  state.level = 'overview';
-  state.packageName = null;
-  state.filePath = null;
+function refreshRelations() {
+  if (!activeView) return;
+  const visible = visibleNodeIds();
+  const relations = computeRelations(visible);
+  const showEdges = new Set(visibleTreeEdges(visible));
+  relations.show.forEach(id => showEdges.add(id));
+  const edgeUpdates = [];
+  edges.get().forEach(edge => {
+    edgeUpdates.push({ id: edge.id, hidden: !showEdges.has(edge.id) });
+  });
+  edges.update(edgeUpdates);
+  if (relations.updates.length) edges.update(relations.updates);
+  activeView = { visible, treeEdges: visibleTreeEdges(visible), relations };
+  updateChrome(visible);
+  network.redraw();
+}
+
+function collapseAll() {
+  state.expandedPackages.clear();
+  state.expandedFiles.clear();
+  state.expanded.clear();
+  state.selected = null;
   hideDetail();
   hideResults();
   applyView(true);
 }
 
-function openPackage(name) {
-  if (!name) return;
-  state.level = 'package';
-  state.packageName = name;
-  state.filePath = null;
+function forgetFile(file) {
+  state.expandedFiles.delete(file.path);
+  (file.classes || []).forEach(cls => {
+    state.expanded.delete(cls.id);
+  });
+  if (file.module) state.expanded.delete(file.module.id);
+}
+
+function togglePackage(name) {
+  const pkg = packageByName.get(name);
+  if (!pkg) return;
+  if (state.expandedPackages.has(name)) {
+    state.expandedPackages.delete(name);
+    pkg.files.forEach(forgetFile);
+  } else {
+    state.expandedPackages.add(name);
+  }
   hideDetail();
   hideResults();
   applyView(true);
 }
 
-function openFile(path) {
+function toggleFile(path) {
   const file = fileByPath.get(path);
   if (!file) return;
-  state.level = 'file';
-  state.packageName = file.package;
-  state.filePath = file.path;
-  if (file.module) state.expanded.add(file.module.id);
+  if (state.expandedFiles.has(path)) {
+    forgetFile(file);
+  } else {
+    state.expandedFiles.add(path);
+    state.expandedPackages.add(file.package);
+    if (file.module) state.expanded.add(file.module.id);
+  }
   hideDetail();
   hideResults();
   applyView(true);
-}
-
-function back() {
-  if (state.level === 'file') openPackage(state.packageName);
-  else if (state.level === 'package') openOverview();
 }
 
 function toggleExpanded(id) {
@@ -1616,24 +1929,103 @@ function toggleExpanded(id) {
 
 function relationRows(node) {
   const rows = [];
-  const add = (label, values, total) => {
+  const add = (kind, label, values, total) => {
     if (!values || !values.length) return;
     const more = total && total > values.length ? ' +' + (total - values.length) : '';
     rows.push(
-      '<div class="cl-rel"><span>' + esc(label) + '</span>' +
-      esc(values.join(', ')) + more + '</div>'
+      '<div class="cl-rel"><span><i class="cl-dot ' + kind.toLowerCase() + '"></i>' +
+      esc(label) + '</span>' + esc(values.join(', ')) + more + '</div>'
     );
   };
-  add('calls', node.calls, node.calls_total);
-  add('called by', node.called_by, node.called_by_total);
-  add('imports', node.imports, node.imports_total);
-  add('inherits', node.inherits, node.inherits_total);
+  add('CALLS', 'calls', node.calls, node.calls_total);
+  add('CALLS', 'called by', node.called_by, node.called_by_total);
+  add('IMPORTS', 'imports', node.imports, node.imports_total);
+  add('INHERITS', 'inherits', node.inherits, node.inherits_total);
   return rows.join('');
 }
 
 function actionButton(id, label, primary) {
   return '<button id="' + id + '" class="cl-btn' + (primary ? ' primary' : '') +
     '" type="button">' + esc(label) + '</button>';
+}
+
+function focusNode(id, delay) {
+  window.setTimeout(() => {
+    if (!isVisible(id)) return;
+    network.selectNodes([id]);
+    network.focus(id, {
+      scale: Math.max(0.75, Math.min(1.5, network.getScale() * 1.05)),
+      animation: { duration: reduced ? 0 : 440, easingFunction: 'easeInOutQuad' },
+    });
+    showDetail(id);
+  }, delay);
+}
+
+function revealNode(id) {
+  const node = byId.get(id);
+  if (!node) return;
+  const file = ownerFile.get(id);
+  if (file) {
+    state.expandedPackages.add(file.package);
+    state.expandedFiles.add(file.path);
+    if (file.module) state.expanded.add(file.module.id);
+  }
+  const cls = ownerClass.get(id);
+  if (cls) state.expanded.add(cls);
+  if (node.kind === 'module') state.expanded.add(id);
+  hideDetail();
+  hideResults();
+  applyView(true);
+  focusNode(node.kind === 'file' ? 'meta:file:' + node.file : id, reduced ? 80 : 540);
+}
+
+function showPackageCard(pkg) {
+  if (!detail) return;
+  placeDetail();
+  const open = state.expandedPackages.has(pkg.name);
+  detailBody.innerHTML =
+    '<div class="cl-d-kind"><i style="background:#4f46e5"></i>package</div>' +
+    '<h2>' + esc(packageLabel(pkg.name)) + '</h2>' +
+    '<div class="cl-d-file">' + countLabel(pkg.file_count, 'file') + ' · ' +
+    countLabel(pkg.symbol_count, 'symbol') + '</div>' +
+    '<div class="cl-rel"><span>contents</span>' +
+    countLabel(pkg.class_count, 'class', 'classes') + ' · ' +
+    countLabel(pkg.function_count, 'function') + '</div>' +
+    '<p>' + (open ? 'Files are shown underneath this package.' :
+      'Click to grow this package\'s files underneath it.') + '</p>' +
+    '<div class="cl-d-action">' +
+    actionButton('cl-d-pkg-card', open ? 'Collapse files' : 'Expand files', true) + '</div>';
+  detail.classList.add('open');
+  const button = document.getElementById('cl-d-pkg-card');
+  if (button) button.onclick = () => {
+    togglePackage(pkg.name);
+    showPackageCard(pkg);
+  };
+}
+
+function showFileCard(file) {
+  if (!detail) return;
+  placeDetail();
+  const open = state.expandedFiles.has(file.path);
+  detailBody.innerHTML =
+    '<div class="cl-d-kind"><i style="background:#64748b"></i>file · ' +
+    esc(packageLabel(file.package)) + '</div>' +
+    '<h2>' + esc(file.label) + '</h2>' +
+    '<div class="cl-d-file">' + esc(file.path) + '</div>' +
+    '<div class="cl-rel"><span>contents</span>' +
+    countLabel(file.class_count, 'class', 'classes') + ' · ' +
+    countLabel(file.method_count, 'method') + ' · ' +
+    countLabel(file.function_count, 'function') + '</div>' +
+    '<p>' + (open ? 'Symbols are shown underneath this file.' :
+      'Click to grow this file\'s classes and functions underneath it.') + '</p>' +
+    '<div class="cl-d-action">' +
+    actionButton('cl-d-file-card', open ? 'Collapse symbols' : 'Expand symbols', true) + '</div>';
+  detail.classList.add('open');
+  const button = document.getElementById('cl-d-file-card');
+  if (button) button.onclick = () => {
+    toggleFile(file.path);
+    showFileCard(file);
+  };
 }
 
 function showDetail(nodeId) {
@@ -1643,9 +2035,8 @@ function showDetail(nodeId) {
   if (!node) return;
   placeDetail();
   const where = node.file ? node.file + (node.lines ? ':' + node.lines : '') : '';
-  const kindColors = { file: '#64748b', module: '#d97706', class: '#16a34a', function: '#2563eb' };
   let html = '<div class="cl-d-kind"><i style="background:' +
-    (kindColors[node.kind] || '#6b7280') + '"></i>' + esc(node.kind) +
+    (KIND_COLORS[node.kind] || '#6b7280') + '"></i>' + esc(node.kind) +
     (node.package ? ' · ' + esc(packageLabel(node.package)) : '') + '</div>' +
     '<h2>' + esc(node.qualname || node.label) + '</h2>' +
     (where ? '<div class="cl-d-file">' + esc(where) + '</div>' : '') +
@@ -1670,7 +2061,10 @@ function showDetail(nodeId) {
     const open = state.expanded.has(node.id);
     html += actionButton('cl-d-toggle', open ? 'Hide members' : 'Show members', false);
   }
-  if (node.file) html += actionButton('cl-d-open', 'Open file', false);
+  if (node.kind === 'file') {
+    const open = state.expandedFiles.has(node.file);
+    html += actionButton('cl-d-file', open ? 'Collapse symbols' : 'Expand symbols', false);
+  }
   html += '</div>';
   detailBody.innerHTML = html;
   detail.classList.add('open');
@@ -1685,74 +2079,14 @@ function showDetail(nodeId) {
     };
   }
   const toggle = document.getElementById('cl-d-toggle');
-  if (toggle) {
-    toggle.onclick = () => toggleExpanded(node.id);
-  }
-  const open = document.getElementById('cl-d-open');
-  if (open) {
-    open.onclick = () => openFile(node.file);
-  }
-}
-
-function showFileSummary(file) {
-  if (!detail) return;
-  placeDetail();
-  detailBody.innerHTML =
-    '<div class="cl-d-kind"><i style="background:#64748b"></i>file</div>' +
-    '<h2>' + esc(file.label) + '</h2>' +
-    '<div class="cl-d-file">' + esc(file.path) + '</div>' +
-    '<div class="cl-rel"><span>contents</span>' + file.class_count + ' classes · ' +
-    file.method_count + ' methods · ' + file.function_count + ' functions</div>' +
-    '<div class="cl-d-action">' + actionButton('cl-d-open-pkg', 'Back to package', true) + '</div>';
-  detail.classList.add('open');
-  const button = document.getElementById('cl-d-open-pkg');
-  if (button) button.onclick = () => openPackage(file.package);
+  if (toggle) toggle.onclick = () => toggleExpanded(node.id);
+  const fileToggle = document.getElementById('cl-d-file');
+  if (fileToggle) fileToggle.onclick = () => toggleFile(node.file);
 }
 
 function hideDetail() {
   if (detail) detail.classList.remove('open');
   state.selected = null;
-}
-
-function navigateToRealNode(id) {
-  const node = byId.get(id);
-  if (!node) return;
-  if (node.kind === 'file') {
-    openPackage(node.package);
-    window.setTimeout(() => {
-      const meta = 'meta:file:' + node.file;
-      if (isVisible(meta)) {
-        network.selectNodes([meta]);
-        network.focus(meta, {
-          scale: Math.max(0.7, Math.min(1.25, network.getScale())),
-          animation: { duration: 420, easingFunction: 'easeInOutQuad' },
-        });
-      }
-    }, reduced ? 60 : 620);
-    return;
-  }
-  const cls = ownerClass.get(id);
-  if (cls) state.expanded.add(cls);
-  if (node.kind === 'module') state.expanded.add(id);
-  const file = ownerFile.get(id);
-  if (file) {
-    state.level = 'file';
-    state.packageName = file.package;
-    state.filePath = file.path;
-    if (file.module) state.expanded.add(file.module.id);
-    hideDetail();
-    hideResults();
-    applyView(true);
-  }
-  window.setTimeout(() => {
-    if (!isVisible(id)) return;
-    network.selectNodes([id]);
-    network.focus(id, {
-      scale: Math.max(0.85, Math.min(1.5, network.getScale())),
-      animation: { duration: 460, easingFunction: 'easeInOutQuad' },
-    });
-    showDetail(id);
-  }, reduced ? 80 : 640);
 }
 
 function renderResults(matches) {
@@ -1771,7 +2105,7 @@ function renderResults(matches) {
   )).join('');
   resultsEl.hidden = false;
   resultsEl.querySelectorAll('button[data-id]').forEach(button => {
-    button.onclick = () => navigateToRealNode(button.dataset.id);
+    button.onclick = () => revealNode(button.dataset.id);
   });
 }
 
@@ -1794,7 +2128,6 @@ function runSearch() {
   if (!query) {
     hideResults();
     network.unselectAll();
-    if (activeView) updateChrome(activeView);
     return;
   }
   const matches = model.nodes
@@ -1821,17 +2154,15 @@ network.on('click', params => {
   const pkg = packageByMeta.get(id);
   if (pkg) {
     rippleAt(id);
-    openPackage(pkg.name);
+    togglePackage(pkg.name);
+    showPackageCard(pkg);
     return;
   }
   const file = fileByMeta.get(id);
   if (file) {
     rippleAt(id);
-    if (state.level === 'file' && state.filePath === file.path) {
-      showFileSummary(file);
-    } else {
-      openFile(file.path);
-    }
+    toggleFile(file.path);
+    showFileCard(file);
     return;
   }
   if (classById.has(id) || moduleById.has(id)) {
@@ -1855,12 +2186,39 @@ if (detailClose) detailClose.onclick = () => {
   network.unselectAll();
 };
 
-if (relationsEl) {
-  relationsEl.addEventListener('change', () => {
-    state.relations = !!relationsEl.checked;
-    if (activeView) applyEdgeVisibility(activeView, new Set(activeView.nodes));
-    network.redraw();
+function syncRelationInputs() {
+  relationInputs.forEach(input => {
+    input.checked = state.relations.has(input.dataset.rel);
   });
+}
+
+if (relationsBtn) {
+  relationsBtn.onclick = event => {
+    event.stopPropagation();
+    if (!relationsPanel) return;
+    relationsPanel.hidden = !relationsPanel.hidden;
+    relationsBtn.setAttribute('aria-expanded', String(!relationsPanel.hidden));
+  };
+}
+relationInputs.forEach(input => {
+  input.addEventListener('change', () => {
+    if (input.checked) state.relations.add(input.dataset.rel);
+    else state.relations.delete(input.dataset.rel);
+    refreshRelations();
+  });
+});
+if (relationLabelsInput) {
+  relationLabelsInput.addEventListener('change', () => {
+    state.edgeLabels = !!relationLabelsInput.checked;
+    refreshRelations();
+  });
+}
+if (relationClear) {
+  relationClear.onclick = () => {
+    state.relations.clear();
+    syncRelationInputs();
+    refreshRelations();
+  };
 }
 
 const labelsEl = document.getElementById('cl-labels');
@@ -1872,14 +2230,14 @@ if (labelsEl) {
   });
 }
 
-if (backBtn) backBtn.onclick = back;
+if (collapseBtn) collapseBtn.onclick = collapseAll;
 
 const fit = document.getElementById('cl-fit');
 if (fit) {
   fit.onclick = () => {
-    if (!activeView) return;
+    const visible = visibleNodeIds();
     network.fit({
-      nodes: activeView.nodes,
+      nodes: Array.from(visible),
       animation: { duration: reduced ? 0 : 360, easingFunction: 'easeInOutQuad' },
     });
   };
@@ -1910,19 +2268,22 @@ if (searchEl) {
   searchEl.addEventListener('keydown', event => {
     if (event.key === 'Enter') {
       const first = resultsEl && resultsEl.querySelector('button[data-id]');
-      if (first) navigateToRealNode(first.dataset.id);
+      if (first) revealNode(first.dataset.id);
     }
     if (event.key === 'Escape') {
       searchEl.value = '';
       hideResults();
       network.unselectAll();
       hideDetail();
-      if (activeView) updateChrome(activeView);
     }
   });
 }
 
 document.addEventListener('click', event => {
+  if (relationsPanel && !relationsPanel.hidden) {
+    const wrap = relationsPanel.closest('.cl-relwrap');
+    if (!wrap || !wrap.contains(event.target)) relationsPanel.hidden = true;
+  }
   if (!resultsEl || resultsEl.hidden) return;
   if (searchEl && searchEl.parentElement && searchEl.parentElement.contains(event.target)) return;
   hideResults();
@@ -1932,13 +2293,14 @@ document.addEventListener('keydown', event => {
   if (event.target && /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return;
   if (event.key === 'f' || event.key === 'F') {
     event.preventDefault();
-    if (activeView) {
-      network.fit({ nodes: activeView.nodes, animation: { duration: reduced ? 0 : 320 } });
-    }
+    network.fit({
+      nodes: Array.from(visibleNodeIds()),
+      animation: { duration: reduced ? 0 : 320 },
+    });
   }
   if (event.key === 'Escape') {
     if (detail && detail.classList.contains('open')) hideDetail();
-    else back();
+    else collapseAll();
   }
 });
 
@@ -1951,15 +2313,15 @@ function placeDetail() {
 placeDetail();
 window.addEventListener('resize', () => {
   placeDetail();
-  if (activeView) {
-    network.fit({ nodes: activeView.nodes, animation: { duration: 180 } });
-  }
+  network.fit({
+    nodes: Array.from(visibleNodeIds()),
+    animation: { duration: 180 },
+  });
 });
 
 network.setOptions({ physics: { enabled: false } });
 if (tree.packages.length === 1) {
-  state.level = 'package';
-  state.packageName = tree.packages[0].name;
+  state.expandedPackages.add(tree.packages[0].name);
 }
 applyView(false);
 applyLabels();

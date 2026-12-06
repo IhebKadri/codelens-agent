@@ -1,7 +1,8 @@
 """The graph page is one interactive Pyvis/vis-network canvas.
 
 The page keeps the original Pyvis renderer but replaces the force layout with a
-deterministic package -> file -> symbol drill-down so the graph stays readable.
+deterministic, in-place expandable package -> file -> symbol tree, so the graph
+stays readable as it grows.
 """
 
 from __future__ import annotations
@@ -106,6 +107,12 @@ def _model(text: str) -> dict:
     return json.loads(match.group(1))
 
 
+def _network_edges(text: str) -> list[dict]:
+    match = re.search(r"edges = new vis\.DataSet\((\[.*?\])\);", text, re.S)
+    assert match is not None
+    return json.loads(match.group(1))
+
+
 def test_graph_html_is_complete_pyvis_canvas(tmp_path) -> None:
     out = tmp_path / "graph.html"
     render_graph(_Store(_graph()), out)
@@ -186,6 +193,7 @@ def test_graph_html_aggregates_architecture_relations(tmp_path) -> None:
     }
     assert ("meta:pkg:pkg", "meta:pkg:(root)") in package_edges
     assert package_edges[("meta:pkg:pkg", "meta:pkg:(root)")]["count"] == 1
+    assert package_edges[("meta:pkg:pkg", "meta:pkg:(root)")]["kinds"] == {"CALLS": 1}
 
     file_edges = {
         (row["source"], row["target"]): row for row in model["relations"]["files"]
@@ -194,16 +202,57 @@ def test_graph_html_aggregates_architecture_relations(tmp_path) -> None:
     assert file_edges[("meta:file:pkg/helper.py", "meta:file:app.py")]["rel_kind"] == "CALLS"
 
 
+def test_graph_html_grows_children_in_place(tmp_path) -> None:
+    out = tmp_path / "graph.html"
+    render_graph(_Store(_graph()), out)
+    text = out.read_text(encoding="utf-8")
+
+    # Expansion is additive: every ancestor stays visible, children are placed
+    # under their parent instead of replacing the page.
+    assert "expandedPackages" in text
+    assert "expandedFiles" in text
+    assert "function visibleNodeIds(" in text
+    assert "function visibleTreeEdges(" in text
+    assert "function buildLayout(" in text
+    assert "function measurePackage(" in text
+    assert "function measureFile(" in text
+    assert "function measureSymbol(" in text
+    assert "function flowRows(" in text
+    assert "currentView" not in text
+    assert "openOverview" not in text
+    assert "openPackage" not in text
+    assert "openFile" not in text
+
+    # The hierarchy is wired as real tree edges: package -> file -> symbol.
+    tree_edges = {
+        (edge["from"], edge["to"])
+        for edge in _network_edges(text)
+        if edge.get("kind") == "TREE"
+    }
+    assert ("meta:pkg:(root)", "meta:file:app.py") in tree_edges
+    assert ("meta:file:app.py", "module:app.py") in tree_edges
+    assert ("module:app.py", "function:app.main") in tree_edges
+    assert ("meta:file:app.py", "class:app.Signer") in tree_edges
+    assert ("class:app.Signer", "function:app.Signer.sign") in tree_edges
+    assert ("meta:pkg:pkg", "meta:file:pkg/helper.py") in tree_edges
+
+
 def test_graph_html_has_interactive_controls(tmp_path) -> None:
     out = tmp_path / "graph.html"
     render_graph(_Store(_graph()), out)
     text = out.read_text(encoding="utf-8")
 
-    assert "id='cl-back'" in text
-    assert "id='cl-breadcrumb'" in text
+    assert "id='cl-collapse'" in text
+    assert "id='cl-scope'" in text
     assert "id='cl-search'" in text
     assert "id='cl-results'" in text
     assert "id='cl-relations'" in text
+    assert "id='cl-relpanel'" in text
+    assert "data-rel='CALLS'" in text
+    assert "data-rel='IMPORTS'" in text
+    assert "data-rel='INHERITS'" in text
+    assert "id='cl-rel-labels'" in text
+    assert "id='cl-rel-clear'" in text
     assert "id='cl-labels'" in text
     assert "id='cl-fit'" in text
     assert "id='cl-zoom-in'" in text
@@ -211,17 +260,18 @@ def test_graph_html_has_interactive_controls(tmp_path) -> None:
     assert "id='cl-detail'" in text
     assert "id='cl-hint'" in text
     assert "id='cl-ripple'" in text
-    assert "Relations off by default" in text
-    assert "openOverview" in text
-    assert "openPackage" in text
-    assert "openFile" in text
-    assert "tree.packages.length === 1" in text
+    assert "Links off by default" in text
+    assert "cl-back" not in text
+    assert "cl-breadcrumb" not in text
     assert "Reveal in graph" in text
     assert "updateChrome" in text
+    assert "refreshRelations" in text
+    assert "computeRelations" in text
+    # Relations are opt-in per kind and default to none.
+    assert "relations: new Set()" in text
+    assert "'CALLS', 'IMPORTS', 'INHERITS'" in text
     # The layout is explicit and frozen: nothing drifts after a view change.
     assert "physics: { enabled: false }" in text
-    assert "function gridPositions(" in text
-    assert "function filePositions(" in text
     assert '"shape": "hexagon"' in text
     assert '"shape": "box"' in text
 

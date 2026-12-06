@@ -296,10 +296,11 @@ def _render_graph_inline(
 
         st.caption(
             "A focused Pyvis map with every file, module, class and function. "
-            "It opens on package cards; click a package, then a file, to reveal "
-            "its symbols. Click a class or module to show its members, toggle "
-            "Relations to see calls/imports/inheritance, or search to jump "
-            "straight to a symbol. Layout stays frozen and readable at every step."
+            "Expansion happens in place: packages stay on top, their files grow "
+            "underneath, then symbols and members, so nothing is replaced. Open "
+            "Relations to filter calls, imports and inheritance per kind, turn "
+            "edge labels on or off, or search to jump straight to a symbol. "
+            "Layout stays frozen, spaced and readable at every step."
         )
         component_html(raw, height=760, scrolling=True)
 

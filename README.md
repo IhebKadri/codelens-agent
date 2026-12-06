@@ -192,12 +192,18 @@ are offered as downloads; only graphs generated in the current browser session
 are embedded as live HTML. API keys can be entered in the sidebar and are
 applied only while a call is running, then removed from the process environment.
 
-The **Graph** tab uses a deterministic package -> file -> symbol drill-down
-instead of a force layout. It opens on package cards, then file cards, then the
-file's classes, module and functions; long classes wrap their methods into
-columns. Positions are fixed, the view refits on each step, and calls, imports
-and inheritance stay hidden until **Relations** is enabled, so the graph never
-drifts or turns into a hairball. Search jumps to and highlights any symbol.
+The **Graph** tab uses a deterministic, in-place expandable package -> file ->
+symbol tree instead of a force layout. Package cards stay on top; expanding a
+package grows its files underneath it, expanding a file grows its classes,
+module and functions beneath that file, and expanding a class or module wraps
+its members into columns. Nothing is replaced: ancestors and siblings stay in
+view, children are grouped next to their parent with explicit spacing, and
+positions are fixed, so the canvas cannot drift or become a hairball. Calls,
+imports and inheritance are off by default and filterable per kind from the
+**Relations** menu, which also offers edge labels and a one-click reset.
+Aggregated links switch from package to file granularity as you expand, so the
+same relation is never drawn twice. Search expands ancestors in place and jumps
+to and highlights any symbol.
 
 Both `run`/`local` and `ui` require real provider keys and reject
 `mock/mock-v1`.

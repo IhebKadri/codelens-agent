@@ -1144,8 +1144,7 @@ body>.card>.card-body#mynetwork{flex:1 1 auto;width:100%!important;height:100%!i
   float:none!important;border:0!important;position:relative!important;
   background-color:#fbfcfe!important;
   background-image:radial-gradient(#dbe3ef 1px,transparent 1px);
-  background-size:24px 24px;transition:opacity .12s ease}
-#mynetwork.cl-fading{opacity:0}
+  background-size:24px 24px}
 #mynetwork canvas{outline:none}
 #loadingBar{display:none!important}
 .vis-tooltip{max-width:390px!important;white-space:normal!important;
@@ -1318,7 +1317,6 @@ const rippleLayer = document.getElementById('cl-ripple');
 const legendNote = document.getElementById('cl-legend-note');
 let searchTimer = null;
 let hintTimer = null;
-let viewToken = 0;
 let activeView = null;
 
 const fileAggByPair = new Map();
@@ -1753,11 +1751,15 @@ function computeRelations(visible) {
 }
 
 function applyLabels() {
+  // Batch the font updates: updating the DataSet once per node forces
+  // vis-network to reprocess the whole graph hundreds of times and turns an
+  // instant expansion into a visible freeze on large repositories.
+  const updates = [];
   nodes.get().forEach(node => {
     const size = state.labels ? (LABEL_SIZE[node.kind] || 12) : 0;
-    const font = Object.assign({}, node.font || {}, { size });
-    nodes.update({ id: node.id, font });
+    updates.push({ id: node.id, font: Object.assign({}, node.font || {}, { size }) });
   });
+  if (updates.length) nodes.update(updates);
 }
 
 function updateChrome(visible) {
@@ -1790,70 +1792,49 @@ function updateChrome(visible) {
   });
 }
 
-function applyView(animate) {
-  const token = ++viewToken;
+function applyView() {
   const visible = visibleNodeIds();
   const treeEdges = visibleTreeEdges(visible);
   const relations = computeRelations(visible);
   const positions = buildLayout();
   activeView = { visible, treeEdges, relations };
 
-  const run = () => {
-    if (token !== viewToken) return;
-    const nodeUpdates = [];
-    nodes.get().forEach(node => {
-      const show = visible.has(node.id);
-      const position = positions[node.id];
-      const update = { id: node.id, hidden: !show };
-      if (show && position) {
-        update.x = position.x;
-        update.y = position.y;
-        update.fixed = { x: true, y: true };
-      } else {
-        update.fixed = false;
-      }
-      nodeUpdates.push(update);
-    });
-    nodes.update(nodeUpdates);
+  const nodeUpdates = [];
+  nodes.get().forEach(node => {
+    const show = visible.has(node.id);
+    const position = positions[node.id];
+    const update = { id: node.id, hidden: !show };
+    if (show && position) {
+      update.x = position.x;
+      update.y = position.y;
+      update.fixed = { x: true, y: true };
+    } else {
+      update.fixed = false;
+    }
+    nodeUpdates.push(update);
+  });
+  nodes.update(nodeUpdates);
 
-    const showEdges = new Set(treeEdges);
-    relations.show.forEach(id => showEdges.add(id));
-    const edgeUpdates = [];
-    edges.get().forEach(edge => {
-      edgeUpdates.push({ id: edge.id, hidden: !showEdges.has(edge.id) });
-    });
-    edges.update(edgeUpdates);
-    if (relations.updates.length) edges.update(relations.updates);
+  const showEdges = new Set(treeEdges);
+  relations.show.forEach(id => showEdges.add(id));
+  const edgeUpdates = [];
+  edges.get().forEach(edge => {
+    edgeUpdates.push({ id: edge.id, hidden: !showEdges.has(edge.id) });
+  });
+  edges.update(edgeUpdates);
+  if (relations.updates.length) edges.update(relations.updates);
 
-    network.setOptions({ physics: { enabled: false } });
-    applyLabels();
-    network.redraw();
-    updateChrome(visible);
-    placeDetail();
-    const ids = Array.from(visible);
-    if (!ids.length) return;
-    network.fit({
-      nodes: ids,
-      animation: {
-        duration: animate && !reduced ? 480 : 0,
-        easingFunction: 'easeInOutCubic',
-      },
-    });
-  };
-
-  if (animate && !reduced) {
-    const wrap = document.getElementById('mynetwork');
-    if (wrap) wrap.classList.add('cl-fading');
-    window.setTimeout(() => {
-      if (token !== viewToken) return;
-      run();
-      window.requestAnimationFrame(() => {
-        if (wrap) wrap.classList.remove('cl-fading');
-      });
-    }, 80);
-  } else {
-    run();
-  }
+  network.setOptions({ physics: { enabled: false } });
+  // Labels only change when the user toggles them, so expansion does not
+  // reapply fonts to every card; node partial updates keep them in place.
+  updateChrome(visible);
+  placeDetail();
+  // Expansion is deliberately instant: no fade, no camera tween. The new
+  // branch is already laid out, so a single synchronous redraw keeps the page
+  // responsive even when a large file unfolds.
+  network.redraw();
+  const ids = Array.from(visible);
+  if (ids.length) network.fit({ nodes: ids });
 }
 
 function refreshRelations() {
@@ -1880,7 +1861,7 @@ function collapseAll() {
   state.selected = null;
   hideDetail();
   hideResults();
-  applyView(true);
+  applyView();
 }
 
 function forgetFile(file) {
@@ -1902,7 +1883,7 @@ function togglePackage(name) {
   }
   hideDetail();
   hideResults();
-  applyView(true);
+  applyView();
 }
 
 function toggleFile(path) {
@@ -1917,13 +1898,13 @@ function toggleFile(path) {
   }
   hideDetail();
   hideResults();
-  applyView(true);
+  applyView();
 }
 
 function toggleExpanded(id) {
   if (state.expanded.has(id)) state.expanded.delete(id);
   else state.expanded.add(id);
-  applyView(true);
+  applyView();
   if (state.selected === id) showDetail(id);
 }
 
@@ -1949,16 +1930,13 @@ function actionButton(id, label, primary) {
     '" type="button">' + esc(label) + '</button>';
 }
 
-function focusNode(id, delay) {
-  window.setTimeout(() => {
-    if (!isVisible(id)) return;
-    network.selectNodes([id]);
-    network.focus(id, {
-      scale: Math.max(0.75, Math.min(1.5, network.getScale() * 1.05)),
-      animation: { duration: reduced ? 0 : 440, easingFunction: 'easeInOutQuad' },
-    });
-    showDetail(id);
-  }, delay);
+function focusNode(id) {
+  if (!isVisible(id)) return;
+  network.selectNodes([id]);
+  network.focus(id, {
+    scale: Math.max(0.75, Math.min(1.5, network.getScale() * 1.05)),
+  });
+  showDetail(id);
 }
 
 function revealNode(id) {
@@ -1975,8 +1953,8 @@ function revealNode(id) {
   if (node.kind === 'module') state.expanded.add(id);
   hideDetail();
   hideResults();
-  applyView(true);
-  focusNode(node.kind === 'file' ? 'meta:file:' + node.file : id, reduced ? 80 : 540);
+  applyView();
+  focusNode(node.kind === 'file' ? 'meta:file:' + node.file : id);
 }
 
 function showPackageCard(pkg) {
@@ -2323,7 +2301,7 @@ network.setOptions({ physics: { enabled: false } });
 if (tree.packages.length === 1) {
   state.expandedPackages.add(tree.packages[0].name);
 }
-applyView(false);
+applyView();
 applyLabels();
 showHint();
 })();

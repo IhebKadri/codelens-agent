@@ -37,7 +37,7 @@ NODE_BORDERS: dict[str, str] = {
     "function": "#1d4ed8",
     "class": "#15803d",
     "module": "#b45309",
-    "file": "#475569",
+    "file": "#8b93a5",
 }
 NODE_SHAPES: dict[str, str] = {
     "function": "dot",
@@ -52,16 +52,16 @@ NODE_SIZES: dict[str, int] = {
     "file": 17,
 }
 NODE_FONTS: dict[str, str] = {
-    "function": "#0f172a",
+    "function": "#dbe8ff",
     "class": "#ffffff",
     "module": "#ffffff",
     "file": "#ffffff",
 }
 EDGE_COLORS: dict[str, str] = {
-    "CONTAINS": "#cbd5e1",
-    "IMPORTS": "#d97706",
-    "CALLS": "#2563eb",
-    "INHERITS": "#16a34a",
+    "CONTAINS": "#4b5568",
+    "IMPORTS": "#f0b45c",
+    "CALLS": "#6ea8ff",
+    "INHERITS": "#5fd18a",
 }
 _PRIORITY = {"file": 0, "module": 1, "class": 2, "function": 3}
 _PALETTE = [
@@ -569,10 +569,10 @@ def _options() -> str:
                 "font": {
                     "size": 12,
                     "face": "-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
-                    "color": "#0f172a",
+                    "color": "#e6e8ee",
                     "strokeWidth": 0,
                 },
-                "shadow": {"enabled": True, "size": 4, "x": 0, "y": 2, "color": "rgba(15,23,42,.10)"},
+                "shadow": {"enabled": True, "size": 4, "x": 0, "y": 2, "color": "rgba(0,0,0,.24)"},
             },
             "edges": {
                 "arrows": {"to": {"enabled": True, "scaleFactor": 0.5}},
@@ -590,7 +590,7 @@ def _node_title(node: dict[str, Any]) -> str:
         where += f":{node['lines']}"
     parts = [
         f"<b>{_esc(node['qualname'] or node['label'])}</b>",
-        f"<span style='color:#94a3b8'>{_esc(kind)}"
+        f"<span style='color:#a0a8b8'>{_esc(kind)}"
         + (f" &middot; {_esc(where)}" if where else "")
         + "</span>",
     ]
@@ -625,8 +625,8 @@ def _build_network(model: dict[str, Any]) -> Network:
         directed=True,
         notebook=False,
         cdn_resources="in_line",
-        bgcolor="#fbfcfe",
-        font_color="#0f172a",
+        bgcolor="#0f1117",
+        font_color="#e6e8ee",
     )
     net.set_options(_options())
 
@@ -636,16 +636,16 @@ def _build_network(model: dict[str, Any]) -> Network:
     # tooltips always work) but are hidden until a file is opened.
     for node in model["nodes"]:
         kind = node["kind"]
-        border = package_colors.get(node["package"], NODE_BORDERS.get(kind, "#475569"))
+        border = package_colors.get(node["package"], NODE_BORDERS.get(kind, "#6b7280"))
         base = node["color"]
         if kind == "function":
-            background, font_color, border_color, shape = "#eef2ff", "#1e3a8a", "#2563eb", "box"
+            background, font_color, border_color, shape = "#1a2740", "#dbe8ff", "#6ea8ff", "box"
         elif kind == "class":
-            background, font_color, border_color, shape = "#dcfce7", "#14532d", "#16a34a", "hexagon"
+            background, font_color, border_color, shape = "#163026", "#d7f5e5", "#5fd18a", "hexagon"
         elif kind == "module":
-            background, font_color, border_color, shape = "#fef3c7", "#78350f", "#d97706", "box"
+            background, font_color, border_color, shape = "#2f2615", "#f7e7c2", "#f0b45c", "box"
         else:
-            background, font_color, border_color, shape = base, "#ffffff", border, "box"
+            background, font_color, border_color, shape = "#23293a", "#f0f2f7", border, "box"
         extra: dict[str, Any] = {}
         if kind == "function":
             extra["widthConstraint"] = {"maximum": 165}
@@ -666,8 +666,8 @@ def _build_network(model: dict[str, Any]) -> Network:
             color={
                 "background": background,
                 "border": border_color,
-                "highlight": {"background": "#fde68a", "border": "#0f172a"},
-                "hover": {"background": "#f8fafc", "border": "#0f172a"},
+                "highlight": {"background": "#2a3558", "border": "#c7d2fe"},
+                "hover": {"background": "#27304a", "border": "#c7d2fe"},
             },
             hidden=True,
             meta=False,
@@ -711,22 +711,22 @@ def _build_network(model: dict[str, Any]) -> Network:
             shape="box",
             shapeProperties={"borderRadius": 12},
             font={
-                "color": "#0f172a",
+                "color": "#f0f2f7",
                 "size": 14,
                 "face": "-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
                 "strokeWidth": 0,
             },
             color={
-                "background": "#ffffff",
+                "background": "#1b2030",
                 "border": color,
-                "highlight": {"background": "#eef2ff", "border": "#0f172a"},
-                "hover": {"background": "#f8fafc", "border": "#0f172a"},
+                "highlight": {"background": "#27304a", "border": "#c7d2fe"},
+                "hover": {"background": "#232a3d", "border": "#c7d2fe"},
             },
             borderWidth=3,
             borderWidthSelected=4,
             margin=16,
             widthConstraint={"minimum": 178, "maximum": 232},
-            shadow={"enabled": True, "size": 10, "x": 0, "y": 4, "color": "rgba(15,23,42,.14)"},
+            shadow={"enabled": True, "size": 10, "x": 0, "y": 4, "color": "rgba(0,0,0,.28)"},
             hidden=True,
             meta=True,
             kind="package",
@@ -739,7 +739,7 @@ def _build_network(model: dict[str, Any]) -> Network:
                 label=f"{file['label']}\n{_plural(file['count'], 'symbol')}",
                 title=(
                     f"<b>{_esc(file['label'])}</b><br>"
-                    f"<span style='color:#94a3b8'>{_esc(file['path'])}</span><br>"
+                    f"<span style='color:#a0a8b8'>{_esc(file['path'])}</span><br>"
                     f"{_plural(file['class_count'], 'class', 'classes')} · "
                     f"{_plural(file['method_count'], 'method')} · "
                     f"{_plural(file['function_count'], 'function')}"
@@ -748,22 +748,22 @@ def _build_network(model: dict[str, Any]) -> Network:
                 shape="box",
                 shapeProperties={"borderRadius": 10},
                 font={
-                    "color": "#0f172a",
+                    "color": "#e6e8ee",
                     "size": 12.5,
                     "face": "-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
                     "strokeWidth": 0,
                 },
                 color={
-                    "background": "#ffffff",
+                    "background": "#23293a",
                     "border": color,
-                    "highlight": {"background": "#eff6ff", "border": "#0f172a"},
-                    "hover": {"background": "#f8fafc", "border": "#0f172a"},
+                    "highlight": {"background": "#2a3558", "border": "#c7d2fe"},
+                    "hover": {"background": "#27304a", "border": "#c7d2fe"},
                 },
                 borderWidth=1.6,
                 borderWidthSelected=3,
                 margin=10,
                 widthConstraint={"minimum": 158, "maximum": 216},
-                shadow={"enabled": True, "size": 5, "x": 0, "y": 2, "color": "rgba(15,23,42,.10)"},
+                shadow={"enabled": True, "size": 6, "x": 0, "y": 2, "color": "rgba(0,0,0,.24)"},
                 hidden=True,
                 meta=True,
                 kind="file",
@@ -779,7 +779,7 @@ def _build_network(model: dict[str, Any]) -> Network:
                 kind="TREE",
                 hidden=True,
                 width=1.6,
-                color={"color": "#cbd5e1", "highlight": "#64748b", "hover": "#94a3b8"},
+                color={"color": "#4b5568", "highlight": "#9aa8ff", "hover": "#7c8cff"},
                 arrows={"to": {"enabled": False}},
                 smooth={"enabled": True, "type": "continuous", "roundness": 0.08},
             )
@@ -791,7 +791,7 @@ def _build_network(model: dict[str, Any]) -> Network:
                     kind="TREE",
                     hidden=True,
                     width=1.4,
-                    color={"color": "#cbd5e1", "highlight": "#64748b", "hover": "#94a3b8"},
+                    color={"color": "#4b5568", "highlight": "#9aa8ff", "hover": "#7c8cff"},
                     arrows={"to": {"enabled": False}},
                     smooth={"enabled": True, "type": "continuous", "roundness": 0.1},
                 )
@@ -803,7 +803,7 @@ def _build_network(model: dict[str, Any]) -> Network:
                         kind="TREE",
                         hidden=True,
                         width=1.2,
-                        color={"color": "#dbe3ef", "highlight": "#64748b", "hover": "#94a3b8"},
+                        color={"color": "#3f4758", "highlight": "#9aa8ff", "hover": "#7c8cff"},
                         arrows={"to": {"enabled": False}},
                         smooth={"enabled": True, "type": "continuous", "roundness": 0.1},
                     )
@@ -816,7 +816,7 @@ def _build_network(model: dict[str, Any]) -> Network:
                     kind="TREE",
                     hidden=True,
                     width=1.4,
-                    color={"color": "#cbd5e1", "highlight": "#64748b", "hover": "#94a3b8"},
+                    color={"color": "#4b5568", "highlight": "#9aa8ff", "hover": "#7c8cff"},
                     arrows={"to": {"enabled": False}},
                     smooth={"enabled": True, "type": "continuous", "roundness": 0.1},
                 )
@@ -828,7 +828,7 @@ def _build_network(model: dict[str, Any]) -> Network:
                         kind="TREE",
                         hidden=True,
                         width=1.2,
-                        color={"color": "#dbe3ef", "highlight": "#64748b", "hover": "#94a3b8"},
+                        color={"color": "#3f4758", "highlight": "#9aa8ff", "hover": "#7c8cff"},
                         arrows={"to": {"enabled": False}},
                         smooth={"enabled": True, "type": "continuous", "roundness": 0.1},
                     )
@@ -842,7 +842,7 @@ def _build_network(model: dict[str, Any]) -> Network:
                         kind="TREE",
                         hidden=True,
                         width=1.2,
-                        color={"color": "#dbe3ef", "highlight": "#64748b", "hover": "#94a3b8"},
+                        color={"color": "#3f4758", "highlight": "#9aa8ff", "hover": "#7c8cff"},
                         arrows={"to": {"enabled": False}},
                         smooth={"enabled": True, "type": "continuous", "roundness": 0.1},
                     )
@@ -861,8 +861,8 @@ def _build_network(model: dict[str, Any]) -> Network:
                 hidden=True,
                 width=min(4.0, 1.1 + (float(relation["count"]) ** 0.5) * 0.55),
                 label=str(relation["count"]) if relation["count"] > 1 else "",
-                font={"size": 10, "color": "#475569", "strokeWidth": 3, "strokeColor": "#ffffff"},
-                color={"color": color, "highlight": "#0f172a", "hover": color},
+                font={"size": 10, "color": "#d7dbea", "strokeWidth": 2, "strokeColor": "#0f1117"},
+                color={"color": color, "highlight": "#c7d2fe", "hover": color},
                 title=_esc(f"{kind.lower()} · {relation['count']} edge(s)"),
                 arrows={"to": {"enabled": True, "scaleFactor": 0.55}},
                 smooth={"enabled": True, "type": "continuous", "roundness": 0.22},
@@ -875,7 +875,7 @@ def _build_network(model: dict[str, Any]) -> Network:
             "id": edge["id"],
             "kind": kind,
             "hidden": True,
-            "color": {"color": color, "highlight": "#0f172a", "hover": color},
+            "color": {"color": color, "highlight": "#c7d2fe", "hover": color},
             "title": _esc(kind),
             "smooth": {"enabled": True, "type": "continuous", "roundness": 0.18},
         }
@@ -891,7 +891,7 @@ def _build_network(model: dict[str, Any]) -> Network:
             options.update(
                 {
                     "width": 1.5,
-                    "color": {"color": color, "highlight": "#0f172a", "hover": color},
+                    "color": {"color": color, "highlight": "#c7d2fe", "hover": color},
                     "arrows": {"to": {"enabled": True, "scaleFactor": 0.62}},
                 }
             )
@@ -914,7 +914,7 @@ def _build_network(model: dict[str, Any]) -> Network:
             options.update({"width": 1.0})
         options["font"] = {
             "size": 10,
-            "color": "#475569",
+            "color": "#c5ccda",
             "strokeWidth": 3,
             "strokeColor": "#ffffff",
         }
@@ -938,10 +938,9 @@ def _header_html(repo: str, model: dict[str, Any]) -> str:
     return (
         "<header class='cl-head'>"
         "<div class='cl-title'>"
-        "<span class='cl-badge'>Interactive map</span>"
+        "<span class='cl-badge'>Architecture map</span>"
         f"<h1>{_esc(_short(repo, 70))}</h1>"
-        "<p>Expand in place: packages stay on top, their files grow underneath, "
-        "then symbols and members. Links are opt-in and filterable.</p>"
+        "<p>Start with packages, then open files and symbols to understand structure and dependencies.</p>"
         "</div>"
         f"{_stats_html(model)}"
         "</header>"
@@ -951,6 +950,10 @@ def _header_html(repo: str, model: dict[str, Any]) -> str:
 def _toolbar_html(model: dict[str, Any]) -> str:
     return (
         "<div class='cl-bar'>"
+        "<button id='cl-tour' class='cl-btn primary' type='button' "
+        "title='Guided walkthrough of the architecture'>Guided tour</button>"
+        "<button id='cl-overview' class='cl-btn' type='button' "
+        "title='Show package and file structure'>Overview</button>"
         "<button id='cl-collapse' class='cl-btn cl-collapse' type='button' "
         "title='Collapse every expanded branch' disabled>Collapse all</button>"
         "<div id='cl-scope' class='cl-scope' title='What is currently visible'>"
@@ -1009,212 +1012,215 @@ def _toolbar_html(model: dict[str, Any]) -> str:
         "aria-label='Close details'>&times;</button>"
         "<div id='cl-detail-body'></div>"
         "</aside>"
-        "<div id='cl-ripple' aria-hidden='true'></div>"
-        "<div id='cl-hint'><b>Click a package</b> to grow its files in place "
-        "&middot; a file for symbols &middot; a class for methods "
-        "&middot; Relations adds filterable links.</div>"
+        "<aside id='cl-tour-panel' class='cl-tour' aria-live='polite' aria-label='Guided tour' hidden>"
+        "<div class='cl-tour-head'>"
+        "<div><div class='cl-tour-kicker'>Guided tour</div>"
+        "<div id='cl-tour-title' class='cl-tour-title'></div></div>"
+        "<button id='cl-tour-close' class='cl-close cl-tour-close' type='button' aria-label='Close tour'>&times;</button>"
+        "</div>"
+        "<div id='cl-tour-step' class='cl-tour-step'></div>"
+        "<div id='cl-tour-body' class='cl-tour-body'></div>"
+        "<div class='cl-tour-actions'>"
+        "<button id='cl-tour-prev' class='cl-btn' type='button'>Back</button>"
+        "<button id='cl-tour-next' class='cl-btn primary' type='button'>Next</button>"
+        "</div>"
+        "</aside>"
+        "<div id='cl-hint'><b>Architecture view:</b> packages and files are shown by default. "
+        "Click a file to inspect its symbols, use <b>Overview</b>/<b>Collapse all</b> to reset, "
+        "and turn on <b>Relations</b> for calls/imports.</div>"
     )
 
 
 def _css() -> str:
-    return """
-:root{
-  --ink:#0f172a;--muted:#64748b;--line:#dbe3ef;--bg:#f6f8fb;--card:#fff;
-  --accent:#4f46e5;
+    return """:root{
+  --ink:#e6e8ee;--muted:#a0a8b8;--line:#2a2f3a;--bg:#0f1117;--card:#171a23;
+  --card2:#1b2030;--accent:#7c8cff;--accent-soft:rgba(124,140,255,.14);
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{display:flex;flex-direction:column;overflow:hidden;background:var(--bg);
   color:var(--ink);font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.cl-head{flex:0 0 auto;display:flex;gap:18px;justify-content:space-between;
-  align-items:center;flex-wrap:wrap;padding:13px 20px;
-  background:linear-gradient(135deg,#0f172a 0%,#1e293b 58%,#312e81 100%);
-  color:#f8fafc;z-index:6}
+.cl-head{flex:0 0 auto;display:flex;gap:16px;justify-content:space-between;
+  align-items:flex-start;flex-wrap:wrap;padding:14px 18px;
+  background:#12151d;border-bottom:1px solid var(--line);z-index:6}
 .cl-title{min-width:0}
-.cl-badge{display:inline-block;font-size:9px;letter-spacing:.13em;text-transform:uppercase;
-  color:#c7d2fe;border:1px solid rgba(199,210,254,.32);
-  background:rgba(99,102,241,.18);border-radius:999px;padding:2px 8px;margin-bottom:4px}
-.cl-title h1{margin:0;font-size:19px;letter-spacing:-.02em;font-weight:650}
-.cl-title p{margin:2px 0 0;color:#cbd5e1;font-size:11.5px;max-width:720px}
+.cl-badge{display:inline-block;font-size:9px;letter-spacing:.12em;text-transform:uppercase;
+  color:#c7d2fe;border:1px solid #3b4266;
+  background:rgba(124,140,255,.14);border-radius:999px;padding:2px 8px;margin-bottom:5px}
+.cl-title h1{margin:0;font-size:18px;letter-spacing:-.01em;font-weight:650;color:#f3f4f8}
+.cl-title p{margin:4px 0 0;color:var(--muted);font-size:11.5px;max-width:720px}
 .cl-stats{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .cl-stats span{display:inline-flex;align-items:center;gap:4px;
-  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);
-  color:#dbe4f0;font-size:10.5px;border-radius:999px;padding:4px 10px}
-.cl-stats b{color:#fff;font-size:13px;margin-right:2px}
-.cl-bar{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:8px 16px;
-  background:var(--card);border-bottom:1px solid var(--line);z-index:7;
-  box-shadow:0 2px 10px rgba(15,23,42,.04);flex-wrap:nowrap}
-.cl-btn{height:32px;padding:0 11px;border:1px solid var(--line);border-radius:8px;
-  background:#fff;color:#334155;font:inherit;font-size:12px;cursor:pointer;
-  white-space:nowrap;transition:background .15s,border-color .15s,transform .1s,box-shadow .15s}
-.cl-btn:hover{border-color:#94a3b8;background:#f8fafc}
+  background:#1a1f2b;border:1px solid #343b4d;
+  color:#c5ccda;font-size:10.5px;border-radius:999px;padding:4px 10px}
+.cl-stats b{color:#f3f4f8;font-size:12px;margin-right:2px}
+.cl-bar{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:10px 16px;
+  background:var(--card);border-bottom:1px solid var(--line);z-index:7;flex-wrap:nowrap}
+.cl-btn{height:32px;padding:0 11px;border:1px solid #3a4152;border-radius:8px;
+  background:#1a1f2b;color:#d7dbea;font:inherit;font-size:12px;cursor:pointer;
+  white-space:nowrap;transition:background .15s,border-color .15s,transform .1s}
+.cl-btn:hover{border-color:#5b6785;background:#232938;color:#fff}
 .cl-btn:active{transform:translateY(1px)}
-.cl-btn:disabled{opacity:.42;cursor:default;background:#f8fafc}
-.cl-btn.primary{background:#4f46e5;border-color:#4f46e5;color:#fff}
-.cl-btn.primary:hover{background:#4338ca;border-color:#4338ca}
-.cl-icon{width:32px;padding:0;font-size:15px;line-height:1;color:#475569}
-.cl-zoomgroup{display:inline-flex;border:1px solid var(--line);border-radius:8px;
-  overflow:hidden;background:#fff}
+.cl-btn:disabled{opacity:.42;cursor:default;background:#181c26;color:#8a93a5}
+.cl-btn.primary{background:var(--accent);border-color:var(--accent);color:#0f1117;font-weight:600}
+.cl-btn.primary:hover{background:#98a4ff;border-color:#98a4ff;color:#0f1117}
+.cl-icon{width:32px;padding:0;font-size:15px;line-height:1;color:#d7dbea}
+.cl-zoomgroup{display:inline-flex;border:1px solid #3a4152;border-radius:8px;overflow:hidden;background:#1a1f2b}
 .cl-zoomgroup .cl-btn{border:0;border-radius:0}
-.cl-zoomgroup .cl-btn + .cl-btn{border-left:1px solid var(--line)}
+.cl-zoomgroup .cl-btn + .cl-btn{border-left:1px solid #3a4152}
 .cl-search{position:relative;flex:1 1 220px;max-width:340px;min-width:150px}
 .cl-search-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);
-  color:#94a3b8;font-size:13px;pointer-events:none}
-.cl-search input{width:100%;padding:7px 11px 7px 28px;border:1px solid var(--line);
-  border-radius:8px;font:inherit;background:#fff;color:var(--ink);outline:none;
+  color:#8b93a5;font-size:13px;pointer-events:none}
+.cl-search input{width:100%;padding:7px 11px 7px 28px;border:1px solid #3a4152;
+  border-radius:8px;font:inherit;background:#12151d;color:var(--ink);outline:none;
   transition:border-color .15s,box-shadow .15s}
-.cl-search input:focus{border-color:#a5b4fc;box-shadow:0 0 0 3px rgba(79,70,229,.13)}
-.cl-results{position:absolute;top:calc(100% + 6px);left:0;right:0;background:#fff;
-  border:1px solid var(--line);border-radius:10px;box-shadow:0 18px 40px rgba(15,23,42,.18);
+.cl-search input::placeholder{color:#7f889a}
+.cl-search input:focus{border-color:#6f7de6;box-shadow:0 0 0 3px rgba(124,140,255,.16)}
+.cl-results{position:absolute;top:calc(100% + 6px);left:0;right:0;background:#171a23;
+  border:1px solid #3a4152;border-radius:10px;box-shadow:0 18px 40px rgba(0,0,0,.35);
   max-height:300px;overflow:auto;padding:4px;z-index:30}
 .cl-results[hidden]{display:none}
 .cl-result{display:block;width:100%;text-align:left;border:0;background:transparent;
-  border-radius:7px;padding:6px 8px;cursor:pointer;font:inherit}
-.cl-result:hover{background:#f1f5f9}
-.cl-result b{display:block;font-size:12px;color:#0f172a}
-.cl-result span{font-size:10.5px;color:#94a3b8}
+  border-radius:7px;padding:7px 8px;cursor:pointer;font:inherit}
+.cl-result:hover{background:#232938}
+.cl-result b{display:block;font-size:12px;color:#f0f2f7}
+.cl-result span{font-size:10.5px;color:#9aa3b5}
 .cl-result .cl-result-kind{display:inline-block;font-size:9px;text-transform:uppercase;
-  letter-spacing:.06em;color:#6366f1;margin-right:4px}
-.cl-result-empty{padding:8px;color:#94a3b8;font-size:11.5px}
+  letter-spacing:.06em;color:#9aa8ff;margin-right:4px}
+.cl-result-empty{padding:8px;color:#9aa3b5;font-size:11.5px}
 .cl-actions{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:nowrap}
-.cl-toggle{display:inline-flex;gap:4px;align-items:center;background:#fff;
-  border:1px solid var(--line);border-radius:999px;padding:4px 10px;cursor:pointer;
-  user-select:none;font-size:11px;color:#475569;transition:background .15s,border-color .15s}
-.cl-toggle:hover{border-color:#cbd5e1;background:#f8fafc}
+.cl-toggle{display:inline-flex;gap:5px;align-items:center;background:#1a1f2b;
+  border:1px solid #3a4152;border-radius:999px;padding:4px 10px;cursor:pointer;
+  user-select:none;font-size:11px;color:#d7dbea}
+.cl-toggle:hover{border-color:#5b6785;background:#232938}
 .cl-toggle input{accent-color:var(--accent);margin:0}
 .cl-status{color:var(--muted);font-size:10.5px;white-space:nowrap;padding-left:2px}
 .cl-legend-card{position:fixed;left:16px;bottom:14px;display:flex;gap:10px;
-  align-items:center;flex-wrap:wrap;background:rgba(255,255,255,.95);
-  border:1px solid var(--line);border-radius:10px;padding:6px 10px;
-  font-size:10.5px;color:#475569;z-index:8;
-  box-shadow:0 8px 24px rgba(15,23,42,.08);max-width:calc(100vw - 32px)}
+  align-items:center;flex-wrap:wrap;background:rgba(23,26,35,.96);
+  border:1px solid #343b4d;border-radius:10px;padding:7px 10px;
+  font-size:10.5px;color:#c5ccda;z-index:8;
+  box-shadow:0 10px 28px rgba(0,0,0,.28);max-width:calc(100vw - 32px)}
 .cl-legend-card span{display:inline-flex;align-items:center;white-space:nowrap}
-.cl-legend-sep{width:1px;height:14px;background:var(--line)}
-.cl-legend-note{color:#94a3b8}
+.cl-legend-sep{width:1px;height:14px;background:#3a4152}
+.cl-legend-note{color:#9aa3b5}
 .cl-sw{display:inline-block;width:11px;height:11px;margin-right:5px;
-  border:1px solid rgba(15,23,42,.16);vertical-align:-1px}
-.cl-sw.pkg{width:13px;height:10px;border-radius:3px;background:#fff;
-  border:2px solid #6366f1}
-.cl-sw.square{border-radius:2px;background:#fff;border-color:#94a3b8}
-.cl-sw.hex{background:#16a34a;border:0;
-  clip-path:polygon(25% 4%,75% 4%,100% 50%,75% 96%,25% 96%,0 50%)}
-.cl-sw.pill{width:14px;height:8px;border-radius:999px;background:#eef2ff;
-  border:1px solid #2563eb}
-.cl-collapse{font-weight:600;color:#334155}
+  border:1px solid rgba(255,255,255,.18);vertical-align:-1px}
+.cl-sw.pkg{width:13px;height:10px;border-radius:3px;background:#23293a;border:2px solid #7c8cff}
+.cl-sw.square{border-radius:2px;background:#23293a;border-color:#8b93a5}
+.cl-sw.hex{background:#34a06a;border:0;clip-path:polygon(25% 4%,75% 4%,100% 50%,75% 96%,25% 96%,0 50%)}
+.cl-sw.pill{width:14px;height:8px;border-radius:999px;background:#1f2a44;border:1px solid #6ea8ff}
+.cl-collapse{font-weight:600;color:#d7dbea}
 .cl-scope{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;
-  font-size:11px;color:#64748b;background:#f8fafc;border:1px solid var(--line);
+  font-size:11px;color:#aeb7c8;background:#1a1f2b;border:1px solid #3a4152;
   border-radius:999px;padding:5px 10px}
-.cl-scope b{color:#0f172a;font-size:12px}
+.cl-scope b{color:#f0f2f7;font-size:12px}
 .cl-relwrap{position:relative;display:inline-flex}
 .cl-relbtn{display:inline-flex;align-items:center;gap:6px}
-.cl-relbtn.is-on{border-color:#a5b4fc;background:#eef2ff;color:#3730a3}
+.cl-relbtn.is-on{border-color:#6f7de6;background:rgba(124,140,255,.16);color:#dbe1ff}
 .cl-rel-badge{display:inline-block;font-size:9.5px;font-weight:600;
-  letter-spacing:.03em;text-transform:uppercase;color:#64748b;
-  background:#f1f5f9;border-radius:999px;padding:2px 6px}
-.cl-relbtn.is-on .cl-rel-badge{color:#fff;background:#4f46e5}
-.cl-relpanel{position:absolute;right:0;top:calc(100% + 8px);width:210px;
-  background:#fff;border:1px solid var(--line);border-radius:12px;
-  box-shadow:0 20px 44px rgba(15,23,42,.2);padding:10px;z-index:40}
+  letter-spacing:.03em;text-transform:uppercase;color:#b8c1d3;
+  background:#232836;border-radius:999px;padding:2px 6px}
+.cl-relbtn.is-on .cl-rel-badge{color:#0f1117;background:#9aa8ff}
+.cl-relpanel{position:absolute;right:0;top:calc(100% + 8px);width:220px;
+  background:#171a23;border:1px solid #3a4152;border-radius:12px;
+  box-shadow:0 20px 44px rgba(0,0,0,.35);padding:10px;z-index:40}
 .cl-relpanel[hidden]{display:none}
-.cl-relpanel-title{font-size:10px;letter-spacing:.08em;text-transform:uppercase;
-  color:#94a3b8;margin:1px 2px 8px}
+.cl-relpanel-title{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#9aa3b5;margin:1px 2px 8px}
 .cl-relopt{display:flex;align-items:center;gap:8px;padding:6px 6px;border-radius:8px;
-  font-size:12px;color:#334155;cursor:pointer;user-select:none}
-.cl-relopt:hover{background:#f8fafc}
+  font-size:12px;color:#d7dbea;cursor:pointer;user-select:none}
+.cl-relopt:hover{background:#232938}
 .cl-relopt input{margin:0;accent-color:var(--accent)}
 .cl-relopt span{flex:1 1 auto}
-.cl-line{display:inline-block;width:24px;height:0;border-top-width:3px;
-  border-top-style:solid;vertical-align:2px;flex:0 0 auto}
-.cl-line.calls{border-top-color:#2563eb}
-.cl-line.imports{border-top-color:#d97706;border-top-style:dashed}
-.cl-line.inherits{border-top-color:#16a34a;border-top-width:4px}
+.cl-line{display:inline-block;width:24px;height:0;border-top-width:3px;border-top-style:solid;vertical-align:2px;flex:0 0 auto}
+.cl-line.calls{border-top-color:#6ea8ff}
+.cl-line.imports{border-top-color:#f0b45c;border-top-style:dashed}
+.cl-line.inherits{border-top-color:#5fd18a;border-top-width:4px}
 .cl-relkey{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .cl-relkey.is-off{opacity:.35}
-.cl-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;
-  vertical-align:1px}
-.cl-dot.calls{background:#2563eb}
-.cl-dot.imports{background:#d97706}
-.cl-dot.inherits{background:#16a34a}
-.cl-relclear{margin-top:8px;width:100%;border:1px solid var(--line);border-radius:8px;
-  background:#f8fafc;color:#475569;font:inherit;font-size:11.5px;padding:6px;cursor:pointer}
-.cl-relclear:hover{background:#f1f5f9}
+.cl-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.cl-dot.calls{background:#6ea8ff}
+.cl-dot.imports{background:#f0b45c}
+.cl-dot.inherits{background:#5fd18a}
+.cl-relclear{margin-top:8px;width:100%;border:1px solid #3a4152;border-radius:8px;
+  background:#1a1f2b;color:#d7dbea;font:inherit;font-size:11.5px;padding:6px;cursor:pointer}
+.cl-relclear:hover{background:#232938}
 body>.card{flex:1 1 auto;min-height:0;width:100%!important;border:0!important;
   background:transparent!important;display:flex;float:none!important}
 body>.card>.card-body#mynetwork{flex:1 1 auto;width:100%!important;height:100%!important;
   float:none!important;border:0!important;position:relative!important;
-  background-color:#fbfcfe!important;
-  background-image:radial-gradient(#dbe3ef 1px,transparent 1px);
-  background-size:24px 24px}
+  background-color:#0f1117!important;
+  background-image:radial-gradient(#2a2f3a 1px,transparent 1px);
+  background-size:26px 26px}
 #mynetwork canvas{outline:none}
 #loadingBar{display:none!important}
 .vis-tooltip{max-width:390px!important;white-space:normal!important;
-  background:#0f172a!important;color:#f8fafc!important;border:0!important;
+  background:#1b2030!important;color:#e6e8ee!important;border:1px solid #3a4152!important;
   border-radius:9px!important;padding:8px 10px!important;
   font:12px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif!important;
-  box-shadow:0 12px 30px rgba(15,23,42,.32)!important}
+  box-shadow:0 12px 30px rgba(0,0,0,.35)!important}
 .vis-tooltip b{color:#fff}
-#cl-detail{position:fixed;right:16px;top:220px;bottom:16px;width:352px;
-  max-width:calc(100vw - 32px);overflow:auto;background:#fff;border:1px solid var(--line);
-  border-radius:14px;box-shadow:0 20px 50px rgba(15,23,42,.22);padding:16px;
+#cl-detail{position:fixed;right:16px;top:190px;bottom:16px;width:360px;
+  max-width:calc(100vw - 32px);overflow:auto;background:#171a23;border:1px solid #3a4152;
+  border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.35);padding:16px;
   z-index:12;display:block;opacity:0;transform:translateY(10px) scale(.985);
   pointer-events:none;transition:opacity .18s ease,transform .18s ease}
 #cl-detail.open{opacity:1;transform:none;pointer-events:auto}
-#cl-ripple{position:fixed;inset:0;pointer-events:none;z-index:9;overflow:hidden}
-.cl-ripple-dot{position:absolute;width:28px;height:28px;margin:-14px 0 0 -14px;
-  border-radius:50%;border:2px solid #4f46e5;background:rgba(79,70,229,.12);
-  animation:cl-ripple .7s ease-out forwards}
-@keyframes cl-ripple{
-  0%{transform:scale(.35);opacity:.85}
-  100%{transform:scale(3.4);opacity:0}
-}
 #cl-hint{position:fixed;left:50%;bottom:56px;transform:translateX(-50%) translateY(8px);
-  background:rgba(15,23,42,.93);color:#e2e8f0;border-radius:999px;padding:8px 16px;
-  font-size:11.5px;box-shadow:0 10px 30px rgba(15,23,42,.25);z-index:9;opacity:0;
+  background:rgba(23,26,35,.96);color:#d7dbea;border:1px solid #3a4152;border-radius:999px;padding:8px 16px;
+  font-size:11.5px;box-shadow:0 10px 30px rgba(0,0,0,.28);z-index:9;opacity:0;
   pointer-events:none;transition:opacity .3s,transform .3s;white-space:nowrap;
   max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
 #cl-hint.show{opacity:1;transform:translateX(-50%)}
 #cl-hint b{color:#fff}
-#cl-detail h2{margin:2px 30px 4px 0;font-size:16px;word-break:break-word}
-#cl-detail .cl-d-kind{display:flex;align-items:center;gap:6px;color:#94a3b8;
+#cl-detail h2{margin:2px 30px 4px 0;font-size:16px;word-break:break-word;color:#f3f4f8}
+#cl-detail .cl-d-kind{display:flex;align-items:center;gap:6px;color:#a0a8b8;
   font-size:10.5px;text-transform:uppercase;letter-spacing:.05em}
 #cl-detail .cl-d-kind i{width:8px;height:8px;border-radius:2px;flex:0 0 auto}
-#cl-detail .cl-d-file{color:var(--muted);font-size:11.5px;word-break:break-word;
-  margin-bottom:8px}
-#cl-detail pre{white-space:pre-wrap;word-break:break-word;background:#f8fafc;
-  border:1px solid var(--line);border-radius:7px;padding:7px 9px;font-size:11px;
-  color:#1e3a8a;margin:8px 0}
-#cl-detail p{margin:8px 0;color:#475569;font-size:12px}
-#cl-detail .cl-rel{font-size:11.5px;color:#475569;margin:5px 0;word-break:break-word;
-  background:#f8fafc;border:1px solid #eef2f7;border-radius:7px;padding:5px 8px}
-#cl-detail .cl-rel span{color:#94a3b8;text-transform:uppercase;font-size:9.5px;
-  letter-spacing:.05em;margin-right:4px}
+#cl-detail .cl-d-file{color:#aeb7c8;font-size:11.5px;word-break:break-word;margin-bottom:8px}
+#cl-detail pre{white-space:pre-wrap;word-break:break-word;background:#12151d;
+  border:1px solid #343b4d;border-radius:8px;padding:8px 10px;font-size:11px;
+  color:#dbe2f1;margin:8px 0}
+#cl-detail p{margin:8px 0;color:#c5ccda;font-size:12px;line-height:1.55}
+#cl-detail .cl-rel{font-size:11.5px;color:#c5ccda;margin:5px 0;word-break:break-word;
+  background:#1b2030;border:1px solid #343b4d;border-radius:7px;padding:6px 8px}
+#cl-detail .cl-rel span{color:#9aa3b5;text-transform:uppercase;font-size:9.5px;letter-spacing:.05em;margin-right:4px}
 #cl-detail .cl-d-action{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
 .cl-close{position:absolute;right:10px;top:8px;width:26px;height:26px;
-  border:1px solid var(--line);border-radius:7px;background:#fff;color:#475569;
+  border:1px solid #3a4152;border-radius:7px;background:#1a1f2b;color:#d7dbea;
   font-size:16px;line-height:1;cursor:pointer;padding:0}
-.cl-close:hover{background:#f8fafc}
+.cl-close:hover{background:#232938;color:#fff}
 #cl-empty{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
-  flex-direction:column;gap:6px;color:var(--muted);text-align:center;padding:24px;
-  background:var(--bg);z-index:20}
+  flex-direction:column;gap:6px;color:var(--muted);text-align:center;padding:24px;background:var(--bg);z-index:20}
 #cl-empty b{color:var(--ink);font-size:16px}
-@media(max-width:1000px){
-  .cl-title p{display:none}
-  .cl-status{display:none}
-}
+.cl-tour{position:fixed;left:16px;bottom:72px;width:min(420px,calc(100vw - 32px));max-height:42vh;overflow:auto;
+  background:#171a23;border:1px solid #3a4152;border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.35);
+  padding:14px 14px 12px;z-index:13}
+.cl-tour[hidden]{display:none}
+.cl-tour-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;margin-bottom:8px}
+.cl-tour-kicker{font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:#9aa8ff;margin-bottom:4px}
+.cl-tour-title{font-size:15px;font-weight:650;color:#f3f4f8;line-height:1.3;padding-right:24px}
+.cl-tour-step{font-size:10.5px;color:#a0a8b8;margin-bottom:8px}
+.cl-tour-body{font-size:12px;line-height:1.6;color:#d7dbea}
+.cl-tour-body p{margin:0 0 8px 0}
+.cl-tour-body ul{margin:0 0 8px 18px;padding:0}
+.cl-tour-body li{margin:3px 0}
+.cl-tour-body code{background:#12151d;border:1px solid #343b4d;border-radius:5px;padding:0 4px;color:#dbe2f1}
+.cl-tour-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
+.cl-tour-close{position:absolute;right:10px;top:8px}
+.cl-d-list{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.cl-d-link{display:block;width:100%;text-align:left;background:#1b2030;border:1px solid #343b4d;border-radius:8px;
+  padding:7px 9px;color:#d7dbea;font:inherit;font-size:11.5px;cursor:pointer}
+.cl-d-link:hover{background:#232938;border-color:#5b6785;color:#fff}
+.cl-d-link small{display:block;color:#9aa3b5;font-size:10px;margin-top:2px}
+@media(max-width:1000px){.cl-title p{display:none}.cl-status{display:none}}
 @media(max-width:780px){
-  .cl-head{padding:10px 12px}
-  .cl-bar{padding:7px 12px;flex-wrap:wrap}
-  .cl-search{order:4;flex-basis:100%;max-width:none}
-  .cl-scope{display:none}
-  .cl-actions{gap:4px}
-  .cl-legend-card{display:none}
-  #cl-detail{top:150px;right:8px;bottom:8px;width:min(352px,calc(100vw - 16px))}
+  .cl-head{padding:10px 12px}.cl-bar{padding:8px 12px;flex-wrap:wrap}
+  .cl-search{order:4;flex-basis:100%;max-width:none}.cl-scope{display:none}
+  .cl-actions{gap:4px}.cl-legend-card{display:none}
+  #cl-detail{top:150px;right:8px;bottom:8px;width:min(360px,calc(100vw - 16px))}
   #cl-hint{font-size:10.5px;bottom:12px}
 }
-@media(prefers-reduced-motion:reduce){
-  *,*::before,*::after{animation-duration:.001s!important;transition-duration:.001s!important}
-}
-""".strip()
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001s!important;transition-duration:.001s!important}}""".strip()
 
 
 def _js() -> str:
@@ -1264,9 +1270,9 @@ tree.packages.forEach(pkg => {
 });
 
 const REL_KINDS = ['CALLS', 'IMPORTS', 'INHERITS'];
-const REL_COLORS = { CALLS: '#2563eb', IMPORTS: '#d97706', INHERITS: '#16a34a', MIXED: '#7c3aed' };
+const REL_COLORS = { CALLS: '#6ea8ff', IMPORTS: '#f0b45c', INHERITS: '#5fd18a', MIXED: '#b59cff' };
 const REL_LABELS = { CALLS: 'calls', IMPORTS: 'imports', INHERITS: 'inherits' };
-const KIND_COLORS = { package: '#4f46e5', file: '#64748b', module: '#d97706', class: '#16a34a', function: '#2563eb' };
+const KIND_COLORS = { package: '#7c8cff', file: '#a0a8b8', module: '#f0b45c', class: '#5fd18a', function: '#6ea8ff' };
 const LABEL_SIZE = { package: 14, file: 12.5, module: 12.5, class: 12.5, function: 12 };
 
 // Layout constants. Children sit close to their parent; sibling groups are
@@ -1280,12 +1286,12 @@ const SZ = {
 const CELL = { memberX: 184, memberY: 50 };
 const GAP = {
   symbolX: 60, symbolY: 72,
-  fileX: 48, fileY: 56,
-  packageX: 96, packageY: 78,
-  level: 92,
+  fileX: 44, fileY: 52,
+  packageX: 96, packageY: 96,
+  level: 86,
   groupRow: 54,
 };
-const MAX_FILE_COLS = 5;
+const MAX_FILE_COLS = 4;
 const GROUP_COLS = 3;
 const MAX_ROW_WIDTH = 4400;
 
@@ -1313,15 +1319,22 @@ const relationLabelsInput = document.getElementById('cl-rel-labels');
 const relationClear = document.getElementById('cl-rel-clear');
 const collapseBtn = document.getElementById('cl-collapse');
 const hintEl = document.getElementById('cl-hint');
-const rippleLayer = document.getElementById('cl-ripple');
 const legendNote = document.getElementById('cl-legend-note');
 let searchTimer = null;
 let hintTimer = null;
 let activeView = null;
 
 const fileAggByPair = new Map();
+const fileAggById = new Map();
 const pkgAggByPair = new Map();
-(model.relations.files || []).forEach(rel => fileAggByPair.set(rel.source + '|' + rel.target, rel));
+const filePackage = new Map();
+tree.packages.forEach(pkg => {
+  (pkg.files || []).forEach(file => filePackage.set(file.path, pkg.name));
+});
+(model.relations.files || []).forEach(rel => {
+  fileAggByPair.set(rel.source + '|' + rel.target, rel);
+  fileAggById.set(rel.id, rel);
+});
 (model.relations.packages || []).forEach(rel => pkgAggByPair.set(rel.source + '|' + rel.target, rel));
 
 function esc(value) {
@@ -1366,32 +1379,6 @@ function hideResults() {
   if (resultsEl) {
     resultsEl.hidden = true;
     resultsEl.innerHTML = '';
-  }
-}
-
-function rippleAt(nodeId) {
-  if (!rippleLayer || reduced) return;
-  try {
-    const position = network.getPosition(nodeId);
-    if (!position) return;
-    let point = null;
-    if (typeof network.canvasToDOM === 'function') {
-      point = network.canvasToDOM(position);
-    }
-    if (!point) {
-      const frame = (network.canvas && network.canvas.frame && network.canvas.frame.canvas) ||
-        document.getElementById('mynetwork');
-      const rect = frame.getBoundingClientRect();
-      point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    }
-    const dot = document.createElement('span');
-    dot.className = 'cl-ripple-dot';
-    dot.style.left = Math.round(point.x) + 'px';
-    dot.style.top = Math.round(point.y) + 'px';
-    rippleLayer.appendChild(dot);
-    window.setTimeout(() => dot.remove(), 900);
-  } catch (error) {
-    /* decorative only */
   }
 }
 
@@ -1471,9 +1458,10 @@ function measureFile(file) {
     };
   }
   const groups = (file.classes || []).map(cls => measureSymbol(cls, cls.methods || []));
-  if ((file.functions || []).length) {
-    if (file.module) groups.push(measureSymbol(file.module, file.functions));
-    else groups.push(measurePlainFunctions(file.functions));
+  if (file.module) {
+    groups.push(measureSymbol(file.module, file.functions));
+  } else if ((file.functions || []).length) {
+    groups.push(measurePlainFunctions(file.functions));
   }
   const rows = chunk(groups, GROUP_COLS);
   const rowWidths = rows.map(row =>
@@ -1597,8 +1585,11 @@ function flowRows(items, gapX, gapY, maxWidth) {
 function buildLayout() {
   const positions = {};
   const boxes = tree.packages.map(measurePackage);
-  flowRows(boxes, GAP.packageX, GAP.packageY, MAX_ROW_WIDTH).forEach(row => {
-    row.items.forEach((box, index) => box.render(row.centers[index], row.top, positions));
+  // Stack packages vertically so the map reads like an architecture outline.
+  let top = 0;
+  boxes.forEach(box => {
+    box.render(0, top, positions);
+    top += box.height + GAP.packageY;
   });
   return positions;
 }
@@ -1617,15 +1608,16 @@ function visibleNodeIds() {
           (cls.methods || []).forEach(method => visible.add(method.id));
         }
       });
-      if (file.functions.length) {
-        if (file.module) {
-          visible.add(file.module.id);
-          if (state.expanded.has(file.module.id)) {
-            file.functions.forEach(fn => visible.add(fn.id));
-          }
-        } else {
+      // The module card is part of the hierarchy even when a file has no
+      // module-level functions: imports target it, so hiding it would make
+      // those relations impossible to reveal.
+      if (file.module) {
+        visible.add(file.module.id);
+        if (state.expanded.has(file.module.id)) {
           file.functions.forEach(fn => visible.add(fn.id));
         }
+      } else {
+        file.functions.forEach(fn => visible.add(fn.id));
       }
     });
   });
@@ -1649,25 +1641,23 @@ function visibleTreeEdges(visible) {
           });
         }
       });
-      if (file.functions.length) {
-        if (file.module) {
-          if (visible.has(file.id) && visible.has(file.module.id)) {
-            ids.add(treeEdgeId(file.id, file.module.id));
-          }
-          if (state.expanded.has(file.module.id)) {
-            file.functions.forEach(fn => {
-              if (visible.has(file.module.id) && visible.has(fn.id)) {
-                ids.add(treeEdgeId(file.module.id, fn.id));
-              }
-            });
-          }
-        } else {
+      if (file.module) {
+        if (visible.has(file.id) && visible.has(file.module.id)) {
+          ids.add(treeEdgeId(file.id, file.module.id));
+        }
+        if (state.expanded.has(file.module.id)) {
           file.functions.forEach(fn => {
-            if (visible.has(file.id) && visible.has(fn.id)) {
-              ids.add(treeEdgeId(file.id, fn.id));
+            if (visible.has(file.module.id) && visible.has(fn.id)) {
+              ids.add(treeEdgeId(file.module.id, fn.id));
             }
           });
         }
+      } else {
+        file.functions.forEach(fn => {
+          if (visible.has(file.id) && visible.has(fn.id)) {
+            ids.add(treeEdgeId(file.id, fn.id));
+          }
+        });
       }
     });
   });
@@ -1701,52 +1691,113 @@ function relationLabel(parts) {
   return single ? total + ' ' + REL_LABELS[single] : String(total);
 }
 
+function addKindCount(map, key, kind) {
+  let counts = map.get(key);
+  if (!counts) {
+    counts = {};
+    map.set(key, counts);
+  }
+  counts[kind] = (counts[kind] || 0) + 1;
+}
+
+function residualParts(rel, used) {
+  const parts = [];
+  let total = 0;
+  enabledParts(rel.kinds || {}).forEach(part => {
+    const remaining = Math.max(0, part.count - ((used && used[part.kind]) || 0));
+    if (remaining > 0) {
+      parts.push({ kind: part.kind, count: remaining });
+      total += remaining;
+    }
+  });
+  return { parts, total };
+}
+
+function relationEdgeUpdate(rel, parts) {
+  const color = relationColor(parts);
+  return {
+    id: rel.id,
+    label: relationLabel(parts),
+    title: relationTitle(parts),
+    color: { color, highlight: '#c7d2fe', hover: color },
+    width: Math.min(4.6, 1.1 + Math.sqrt(relationTotal(parts)) * 0.55),
+  };
+}
+
 function computeRelations(visible) {
   const show = new Set();
   const updates = [];
+
+  // 1. Raw symbol edges are drawn only when both endpoints are on screen.
+  //    Remember how many of them belong to each file/package pair so the
+  //    aggregate edges can show only the connections still hidden.
+  const rawFileCounts = new Map();
+  const rawPackageCounts = new Map();
   model.edges.forEach(edge => {
     if (!state.relations.has(edge.kind)) return;
     if (!visible.has(edge.source) || !visible.has(edge.target)) return;
     show.add(edge.id);
+    const source = byId.get(edge.source);
+    const target = byId.get(edge.target);
+    if (!source || !target) return;
+    const sourceFile = String(source.file || '');
+    const targetFile = String(target.file || '');
+    if (sourceFile && targetFile && sourceFile !== targetFile) {
+      addKindCount(rawFileCounts, sourceFile + '\u0000' + targetFile, edge.kind);
+    }
+    if (source.package && target.package && source.package !== target.package) {
+      addKindCount(rawPackageCounts, source.package + '\u0000' + target.package, edge.kind);
+    }
   });
+
+  // 2. Between two visible file cards, draw the file aggregate minus the raw
+  //    symbol edges already on screen. This keeps a relation visible even when
+  //    a class or module is collapsed, without ever drawing it twice.
+  const fileResiduals = new Map();
   const fileCards = new Set(Array.from(visible).filter(id => id.indexOf('meta:file:') === 0));
   fileAggByPair.forEach(rel => {
     if (!fileCards.has(rel.source) || !fileCards.has(rel.target)) return;
     const sourcePath = rel.source.slice('meta:file:'.length);
     const targetPath = rel.target.slice('meta:file:'.length);
-    if (state.expandedFiles.has(sourcePath) && state.expandedFiles.has(targetPath)) return;
-    const parts = enabledParts(rel.kinds || {});
-    if (!parts.length) return;
+    const residual = residualParts(
+      rel, rawFileCounts.get(sourcePath + '\u0000' + targetPath)
+    );
+    if (!residual.total) return;
     show.add(rel.id);
-    const color = relationColor(parts);
-    updates.push({
-      id: rel.id,
-      label: relationLabel(parts),
-      title: relationTitle(parts),
-      color: { color, highlight: '#0f172a', hover: color },
-      width: Math.min(4.6, 1.1 + Math.sqrt(relationTotal(parts)) * 0.55),
-    });
+    updates.push(relationEdgeUpdate(rel, residual.parts));
+    const counts = {};
+    residual.parts.forEach(part => { counts[part.kind] = part.count; });
+    fileResiduals.set(rel.id, counts);
   });
+
+  // 3. Between two package cards, draw the package aggregate minus every
+  //    finer edge already drawn: visible raw symbols plus the file residuals.
   const packageCards = new Set(Array.from(visible).filter(id => id.indexOf('meta:pkg:') === 0));
   pkgAggByPair.forEach(rel => {
     if (!packageCards.has(rel.source) || !packageCards.has(rel.target)) return;
     const sourceName = rel.source.slice('meta:pkg:'.length);
     const targetName = rel.target.slice('meta:pkg:'.length);
-    // When both packages are expanded their file cards carry the finer
-    // relations; keep the package-level edge only while a side is collapsed.
-    if (state.expandedPackages.has(sourceName) && state.expandedPackages.has(targetName)) return;
-    const parts = enabledParts(rel.kinds || {});
-    if (!parts.length) return;
-    show.add(rel.id);
-    const color = relationColor(parts);
-    updates.push({
-      id: rel.id,
-      label: relationLabel(parts),
-      title: relationTitle(parts),
-      color: { color, highlight: '#0f172a', hover: color },
-      width: Math.min(4.6, 1.1 + Math.sqrt(relationTotal(parts)) * 0.55),
+    const used = Object.assign(
+      {}, rawPackageCounts.get(sourceName + '\u0000' + targetName) || {}
+    );
+    fileResiduals.forEach((counts, relId) => {
+      const fileRel = fileAggById.get(relId);
+      if (!fileRel) return;
+      const sourcePath = fileRel.source.slice('meta:file:'.length);
+      const targetPath = fileRel.target.slice('meta:file:'.length);
+      if (filePackage.get(sourcePath) === sourceName &&
+          filePackage.get(targetPath) === targetName) {
+        Object.keys(counts).forEach(kind => {
+          used[kind] = (used[kind] || 0) + counts[kind];
+        });
+      }
     });
+    const residual = residualParts(rel, used);
+    if (!residual.total) return;
+    show.add(rel.id);
+    updates.push(relationEdgeUpdate(rel, residual.parts));
   });
+
   return { show, updates };
 }
 
@@ -1840,8 +1891,9 @@ function applyView() {
 function refreshRelations() {
   if (!activeView) return;
   const visible = visibleNodeIds();
+  const treeEdges = visibleTreeEdges(visible);
   const relations = computeRelations(visible);
-  const showEdges = new Set(visibleTreeEdges(visible));
+  const showEdges = new Set(treeEdges);
   relations.show.forEach(id => showEdges.add(id));
   const edgeUpdates = [];
   edges.get().forEach(edge => {
@@ -1849,7 +1901,7 @@ function refreshRelations() {
   });
   edges.update(edgeUpdates);
   if (relations.updates.length) edges.update(relations.updates);
-  activeView = { visible, treeEdges: visibleTreeEdges(visible), relations };
+  activeView = { visible, treeEdges, relations };
   updateChrome(visible);
   network.redraw();
 }
@@ -1862,6 +1914,20 @@ function collapseAll() {
   hideDetail();
   hideResults();
   applyView();
+}
+
+function showOverview() {
+  // Architecture-first view: show packages and their files, but keep symbols collapsed.
+  state.expandedPackages.clear();
+  state.expandedFiles.clear();
+  state.expanded.clear();
+  tree.packages.forEach(pkg => {
+    if ((pkg.files || []).length) state.expandedPackages.add(pkg.name);
+  });
+  hideResults();
+  applyView();
+  const ids = visibleNodeIds();
+  if (ids.length) network.fit({ nodes: Array.from(ids), animation: !reduced && { duration: 220, easingFunction: 'easeInOutQuad' } });
 }
 
 function forgetFile(file) {
@@ -1940,6 +2006,28 @@ function focusNode(id) {
 }
 
 function revealNode(id) {
+  const pkg = packageByMeta.get(id);
+  if (pkg) {
+    state.expandedPackages.add(pkg.name);
+    hideDetail();
+    hideResults();
+    applyView();
+    focusNode(pkg.id);
+    showPackageCard(pkg);
+    return;
+  }
+  const fileCard = fileByMeta.get(id);
+  if (fileCard) {
+    state.expandedPackages.add(fileCard.package);
+    state.expandedFiles.add(fileCard.path);
+    if (fileCard.module) state.expanded.add(fileCard.module.id);
+    hideDetail();
+    hideResults();
+    applyView();
+    focusNode(fileCard.id);
+    showFileCard(fileCard);
+    return;
+  }
   const node = byId.get(id);
   if (!node) return;
   const file = ownerFile.get(id);
@@ -1957,20 +2045,76 @@ function revealNode(id) {
   focusNode(node.kind === 'file' ? 'meta:file:' + node.file : id);
 }
 
+// Cross-tab entry point. The Streamlit client injects one call to this after
+// the page loads, so "Show in graph" from Ask, Documentation or Files can open
+// the exact package, file or symbol without asking the reader to search again.
+function focusTarget(target) {
+  if (!target) return false;
+  if (target.kind === 'package') {
+    const name = String(target.name || '');
+    const pkg = packageByName.get(name) ||
+      tree.packages.find(item => item.name === name || item.label === name);
+    if (!pkg) return false;
+    state.expandedPackages.add(pkg.name);
+    hideDetail();
+    hideResults();
+    applyView();
+    focusNode(pkg.id);
+    showPackageCard(pkg);
+    return true;
+  }
+  if (target.kind === 'file') {
+    const file = fileByPath.get(String(target.path || ''));
+    if (!file) return false;
+    state.expandedPackages.add(file.package);
+    state.expandedFiles.add(file.path);
+    if (file.module) state.expanded.add(file.module.id);
+    hideDetail();
+    hideResults();
+    applyView();
+    focusNode(file.id);
+    showFileCard(file);
+    return true;
+  }
+  const wanted = String(target.id || target.qualname || target.query || '').trim();
+  if (!wanted) return false;
+  if (byId.has(wanted) || packageByMeta.has(wanted) || fileByMeta.has(wanted)) {
+    revealNode(wanted);
+    return true;
+  }
+  const needle = wanted.toLowerCase();
+  const candidates = model.nodes.filter(node =>
+    node.id === wanted || node.qualname === wanted || node.name === wanted ||
+    node.search.indexOf(needle) !== -1
+  );
+  candidates.sort((a, b) => searchScore(a, needle) - searchScore(b, needle));
+  if (!candidates.length) return false;
+  revealNode(candidates[0].id);
+  return true;
+}
+window.__clFocus = focusTarget;
+
 function showPackageCard(pkg) {
   if (!detail) return;
   placeDetail();
   const open = state.expandedPackages.has(pkg.name);
+  const files = (pkg.files || []).slice().sort((a,b) => (b.symbol_count-a.symbol_count) || a.path.localeCompare(b.path));
+  const topFiles = files.slice(0, 8);
   detailBody.innerHTML =
-    '<div class="cl-d-kind"><i style="background:#4f46e5"></i>package</div>' +
+    '<div class="cl-d-kind"><i style="background:#7c8cff"></i>package</div>' +
     '<h2>' + esc(packageLabel(pkg.name)) + '</h2>' +
     '<div class="cl-d-file">' + countLabel(pkg.file_count, 'file') + ' · ' +
     countLabel(pkg.symbol_count, 'symbol') + '</div>' +
-    '<div class="cl-rel"><span>contents</span>' +
+    '<div class="cl-rel"><span>contains</span>' +
     countLabel(pkg.class_count, 'class', 'classes') + ' · ' +
     countLabel(pkg.function_count, 'function') + '</div>' +
-    '<p>' + (open ? 'Files are shown underneath this package.' :
-      'Click to grow this package\'s files underneath it.') + '</p>' +
+    '<p>' + (open ? 'This package is expanded. Use the file list to inspect key files.' :
+      'Expand this package to see its files and understand its responsibility.') + '</p>' +
+    (topFiles.length ? '<div class="cl-rel"><span>key files</span>click a file to focus it</div><div class="cl-d-list">' +
+      topFiles.map(file => '<button class="cl-d-link" type="button" data-file="' + esc(file.path) + '">' +
+        esc(file.label) + '<small>' + countLabel(file.symbol_count, 'symbol') + ' · ' + esc(file.path) + '</small></button>').join('') +
+      (files.length > topFiles.length ? '<div class="cl-rel"><span>more</span>+' + (files.length - topFiles.length) + ' more files</div>' : '') +
+      '</div>' : '') +
     '<div class="cl-d-action">' +
     actionButton('cl-d-pkg-card', open ? 'Collapse files' : 'Expand files', true) + '</div>';
   detail.classList.add('open');
@@ -1979,23 +2123,36 @@ function showPackageCard(pkg) {
     togglePackage(pkg.name);
     showPackageCard(pkg);
   };
+  detailBody.querySelectorAll('[data-file]').forEach(btn => {
+    btn.onclick = () => focusTarget({ kind: 'file', path: btn.getAttribute('data-file') || '' });
+  });
 }
 
 function showFileCard(file) {
   if (!detail) return;
   placeDetail();
   const open = state.expandedFiles.has(file.path);
+  const symbols = [];
+  (file.classes || []).forEach(cls => symbols.push({ id: cls.id, label: cls.label || cls.id, kind: 'class', meta: countLabel((cls.methods||[]).length,'method') }));
+  if (file.module) symbols.push({ id: file.module.id, label: file.module.label || file.module.name || 'module', kind: 'module', meta: countLabel((file.functions||[]).length,'function') });
+  (file.functions || []).forEach(fn => symbols.push({ id: fn.id, label: fn.label || fn.name || fn.id, kind: 'function', meta: fn.signature || '' }));
+  const top = symbols.slice(0, 10);
   detailBody.innerHTML =
-    '<div class="cl-d-kind"><i style="background:#64748b"></i>file · ' +
+    '<div class="cl-d-kind"><i style="background:#a0a8b8"></i>file · ' +
     esc(packageLabel(file.package)) + '</div>' +
     '<h2>' + esc(file.label) + '</h2>' +
     '<div class="cl-d-file">' + esc(file.path) + '</div>' +
-    '<div class="cl-rel"><span>contents</span>' +
+    '<div class="cl-rel"><span>contains</span>' +
     countLabel(file.class_count, 'class', 'classes') + ' · ' +
     countLabel(file.method_count, 'method') + ' · ' +
     countLabel(file.function_count, 'function') + '</div>' +
-    '<p>' + (open ? 'Symbols are shown underneath this file.' :
-      'Click to grow this file\'s classes and functions underneath it.') + '</p>' +
+    '<p>' + (open ? 'Symbols are visible under this file. Select one to see details and relations.' :
+      'Expand this file to see its symbols and how it is structured.') + '</p>' +
+    (top.length ? '<div class="cl-rel"><span>symbols</span>click to reveal</div><div class="cl-d-list">' +
+      top.map(s => '<button class="cl-d-link" type="button" data-sym="' + esc(s.id) + '">' +
+        esc(s.label) + '<small>' + esc(s.kind) + (s.meta ? ' · ' + esc(String(s.meta)).slice(0,70) : '') + '</small></button>').join('') +
+      (symbols.length > top.length ? '<div class="cl-rel"><span>more</span>+' + (symbols.length - top.length) + ' more symbols</div>' : '') +
+      '</div>' : '') +
     '<div class="cl-d-action">' +
     actionButton('cl-d-file-card', open ? 'Collapse symbols' : 'Expand symbols', true) + '</div>';
   detail.classList.add('open');
@@ -2004,6 +2161,9 @@ function showFileCard(file) {
     toggleFile(file.path);
     showFileCard(file);
   };
+  detailBody.querySelectorAll('[data-sym]').forEach(btn => {
+    btn.onclick = () => revealNode(btn.getAttribute('data-sym') || '');
+  });
 }
 
 function showDetail(nodeId) {
@@ -2048,13 +2208,7 @@ function showDetail(nodeId) {
   detail.classList.add('open');
   const reveal = document.getElementById('cl-d-reveal');
   if (reveal) {
-    reveal.onclick = () => {
-      network.selectNodes([node.id]);
-      network.focus(node.id, {
-        scale: Math.max(0.9, Math.min(1.6, network.getScale() * 1.05)),
-        animation: { duration: 450, easingFunction: 'easeInOutQuad' },
-      });
-    };
+    reveal.onclick = () => focusNode(node.id);
   }
   const toggle = document.getElementById('cl-d-toggle');
   if (toggle) toggle.onclick = () => toggleExpanded(node.id);
@@ -2106,17 +2260,35 @@ function runSearch() {
   if (!query) {
     hideResults();
     network.unselectAll();
+    // Restore the normal package/file/symbol summary instead of leaving the
+    // last match count in the status bar.
+    updateChrome(visibleNodeIds());
     return;
   }
-  const matches = model.nodes
-    .filter(node => node.search.indexOf(query) !== -1)
-    .sort((a, b) => {
-      const byScore = searchScore(a, query) - searchScore(b, query);
-      if (byScore) return byScore;
-      const byName = String(a.name || '').length - String(b.name || '').length;
-      if (byName) return byName;
-      return String(a.qualname || '').localeCompare(String(b.qualname || ''));
+  const matches = model.nodes.filter(node => node.search.indexOf(query) !== -1);
+  // Packages are meta cards rather than real graph nodes, so add them to the
+  // result list explicitly; otherwise searching "src/controllers" finds files
+  // but never the package card that contains them.
+  tree.packages.forEach(pkg => {
+    const haystack = (pkg.name + ' ' + pkg.label).toLowerCase();
+    if (haystack.indexOf(query) === -1) return;
+    matches.push({
+      id: pkg.id,
+      kind: 'package',
+      name: pkg.name,
+      qualname: pkg.label,
+      file: '',
+      lines: '',
+      search: haystack,
     });
+  });
+  matches.sort((a, b) => {
+    const byScore = searchScore(a, query) - searchScore(b, query);
+    if (byScore) return byScore;
+    const byName = String(a.name || '').length - String(b.name || '').length;
+    if (byName) return byName;
+    return String(a.qualname || '').localeCompare(String(b.qualname || ''));
+  });
   renderResults(matches);
   setStatus(countLabel(matches.length, 'match', 'matches'));
 }
@@ -2131,20 +2303,17 @@ network.on('click', params => {
   const id = params.nodes[0];
   const pkg = packageByMeta.get(id);
   if (pkg) {
-    rippleAt(id);
     togglePackage(pkg.name);
     showPackageCard(pkg);
     return;
   }
   const file = fileByMeta.get(id);
   if (file) {
-    rippleAt(id);
     toggleFile(file.path);
     showFileCard(file);
     return;
   }
   if (classById.has(id) || moduleById.has(id)) {
-    rippleAt(id);
     toggleExpanded(id);
     showDetail(id);
     return;
@@ -2158,6 +2327,114 @@ network.on('selectNode', params => {
     if (byId.has(id)) showDetail(id);
   }
 });
+
+const tourPanel = document.getElementById('cl-tour-panel');
+const tourTitle = document.getElementById('cl-tour-title');
+const tourStepEl = document.getElementById('cl-tour-step');
+const tourBody = document.getElementById('cl-tour-body');
+const tourPrev = document.getElementById('cl-tour-prev');
+const tourNext = document.getElementById('cl-tour-next');
+const tourClose = document.getElementById('cl-tour-close');
+const tourBtn = document.getElementById('cl-tour');
+const tour = { steps: [], index: 0, active: false };
+
+function buildTourSteps() {
+  const pkgs = (tree.packages || []).slice().sort((a,b) => (b.symbol_count-a.symbol_count) || (b.file_count-a.file_count) || a.name.localeCompare(b.name));
+  const topPkgs = pkgs.slice(0, 4);
+  const steps = [];
+  steps.push({
+    title: 'Start with the big picture',
+    body: '<p>This map shows the codebase as an architecture, not as raw code.</p><ul>' +
+      '<li><b>Packages</b> are the top-level areas.</li>' +
+      '<li><b>Files</b> show where responsibilities live.</li>' +
+      '<li><b>Symbols</b> (classes/functions) appear when you open a file.</li>' +
+      '</ul><p>Use <b>Overview</b> anytime to come back to this view.</p>',
+    run: () => { showOverview(); hideDetail(); }
+  });
+  topPkgs.forEach((pkg, i) => {
+    const files = (pkg.files || []).slice().sort((a,b) => (b.symbol_count-a.symbol_count) || a.path.localeCompare(b.path));
+    const keyFiles = files.slice(0, 3).map(f => '<li><code>' + esc(f.label) + '</code> · ' + countLabel(f.symbol_count,'symbol') + '</li>').join('');
+    steps.push({
+      title: 'Area ' + (i+1) + ': ' + packageLabel(pkg.name),
+      body: '<p><b>' + esc(packageLabel(pkg.name)) + '</b> contains ' + countLabel(pkg.file_count,'file') + ' and ' + countLabel(pkg.symbol_count,'symbol') + '.</p>' +
+        (keyFiles ? '<p>Key files:</p><ul>' + keyFiles + '</ul>' : '<p>Open this package to inspect its files.</p>') +
+        '<p>Click a file in the graph or details panel to drill down.</p>',
+      run: () => { focusTarget({ kind: 'package', name: pkg.name }); showPackageCard(pkg); }
+    });
+  });
+  const relationKinds = [];
+  ['CALLS','IMPORTS','INHERITS'].forEach(k => { if ((model.relations && ((model.relations.files||[]).some(r=>r.rel_kind===k) || (model.relations.packages||[]).some(r=>r.rel_kind===k)))) relationKinds.push(k); });
+  if (relationKinds.length) {
+    steps.push({
+      title: 'See how parts connect',
+      body: '<p>Relations show real dependencies between parts of the codebase.</p><ul>' +
+        (relationKinds.indexOf('CALLS')>-1 ? '<li><b>Calls</b> shows runtime usage.</li>' : '') +
+        (relationKinds.indexOf('IMPORTS')>-1 ? '<li><b>Imports</b> shows module dependencies.</li>' : '') +
+        (relationKinds.indexOf('INHERITS')>-1 ? '<li><b>Inherits</b> shows class relationships.</li>' : '') +
+        '</ul><p>Turn them on only when you need them to avoid clutter.</p>',
+      run: () => {
+        state.relations.clear();
+        relationKinds.forEach(k => state.relations.add(k));
+        syncRelationInputs();
+        refreshRelations();
+        const p = topPkgs[0];
+        if (p) { focusTarget({ kind: 'package', name: p.name }); showPackageCard(p); }
+      }
+    });
+  }
+  steps.push({
+    title: 'Explore on your own',
+    body: '<p>You now have the full map.</p><ul>' +
+      '<li>Use <b>search</b> to jump to a file/class/function.</li>' +
+      '<li>Click nodes for details, signature, docs, and relations.</li>' +
+      '<li>Use <b>Relations</b> to answer “what depends on what?”.</li>' +
+      '<li>Use <b>Overview</b>/<b>Collapse all</b> to reset.</li>' +
+      '</ul><p>This graph is the fastest way to understand the project structure.</p>',
+    run: () => { showOverview(); hideDetail(); }
+  });
+  return steps;
+}
+
+function renderTour() {
+  if (!tourPanel) return;
+  const steps = tour.steps;
+  if (!steps.length) return;
+  const step = steps[tour.index];
+  tourTitle.textContent = step.title;
+  tourStepEl.textContent = 'Step ' + (tour.index + 1) + ' of ' + steps.length;
+  tourBody.innerHTML = step.body;
+  tourPrev.disabled = tour.index === 0;
+  tourNext.textContent = tour.index === steps.length - 1 ? 'Finish' : 'Next';
+  tourPanel.hidden = false;
+}
+
+function goTour(delta) {
+  const next = tour.index + delta;
+  if (next < 0 || next >= tour.steps.length) { endTour(); return; }
+  tour.index = next;
+  const step = tour.steps[tour.index];
+  try { if (step && step.run) step.run(); } catch (e) { console.error(e); }
+  renderTour();
+}
+
+function startTour(startIndex) {
+  tour.steps = buildTourSteps();
+  tour.index = Math.max(0, Math.min(startIndex || 0, tour.steps.length - 1));
+  tour.active = true;
+  const step = tour.steps[tour.index];
+  try { if (step && step.run) step.run(); } catch (e) { console.error(e); }
+  renderTour();
+}
+
+function endTour() {
+  tour.active = false;
+  if (tourPanel) tourPanel.hidden = true;
+}
+
+if (tourBtn) tourBtn.onclick = () => { if (tour.active && tourPanel && !tourPanel.hidden) { endTour(); } else { startTour(0); } };
+if (tourClose) tourClose.onclick = endTour;
+if (tourPrev) tourPrev.onclick = () => goTour(-1);
+if (tourNext) tourNext.onclick = () => goTour(1);
 
 if (detailClose) detailClose.onclick = () => {
   hideDetail();
@@ -2208,6 +2485,8 @@ if (labelsEl) {
   });
 }
 
+const overviewBtn = document.getElementById('cl-overview');
+if (overviewBtn) overviewBtn.onclick = showOverview;
 if (collapseBtn) collapseBtn.onclick = collapseAll;
 
 const fit = document.getElementById('cl-fit');
@@ -2253,6 +2532,7 @@ if (searchEl) {
       hideResults();
       network.unselectAll();
       hideDetail();
+      updateChrome(visibleNodeIds());
     }
   });
 }
@@ -2291,19 +2571,21 @@ function placeDetail() {
 placeDetail();
 window.addEventListener('resize', () => {
   placeDetail();
-  network.fit({
-    nodes: Array.from(visibleNodeIds()),
-    animation: { duration: 180 },
-  });
+  network.fit({ nodes: Array.from(visibleNodeIds()) });
 });
 
 network.setOptions({ physics: { enabled: false } });
-if (tree.packages.length === 1) {
-  state.expandedPackages.add(tree.packages[0].name);
+// Start with an architecture overview: packages + files visible, symbols on demand.
+if (tree.packages.length) {
+  tree.packages.forEach(pkg => {
+    if ((pkg.files || []).length) state.expandedPackages.add(pkg.name);
+  });
 }
 applyView();
 applyLabels();
 showHint();
+const initialIds = visibleNodeIds();
+if (initialIds.length) network.fit({ nodes: Array.from(initialIds), animation: false });
 })();
 """.strip()
 

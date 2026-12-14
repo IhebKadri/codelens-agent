@@ -259,7 +259,10 @@ def test_graph_html_has_interactive_controls(tmp_path) -> None:
     assert "id='cl-zoom-out'" in text
     assert "id='cl-detail'" in text
     assert "id='cl-hint'" in text
-    assert "id='cl-ripple'" in text
+    assert "cl-ripple" not in text
+    assert "window.__clFocus = focusTarget" in text
+    assert "function focusTarget(" in text
+    assert "function residualParts(" in text
     assert "Links off by default" in text
     assert "cl-back" not in text
     assert "cl-breadcrumb" not in text

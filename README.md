@@ -208,29 +208,7 @@ Then open `http://127.0.0.1:8501`. Everything happens on one guided page:
 4. **Results** — read documentation, the interactive graph and answers inline,
    then download a single ZIP containing the whole run
 
-An "Open an earlier run" expander at the bottom reopens previous runs on the
-same page, so no manual file browsing is needed. The **Ask / answers** tab
-accepts any question: it searches both the generated documentation and the live
-code graph, so symbols that were outside the documentation subset can still be
-found. Each new question is one LLM call; repeated prompts are served from the
-disk cache. When the source was a GitHub URL, citation labels link to that
-repository and branch; local runs show plain `file:lines` labels. Earlier graphs
-are offered as downloads; only graphs generated in the current browser session
-are embedded as live HTML. API keys can be entered in the sidebar and are
-applied only while a call is running, then removed from the process environment.
-
-The **Graph** tab uses a deterministic, in-place expandable package -> file ->
-symbol tree instead of a force layout. Package cards stay on top; expanding a
-package grows its files underneath it, expanding a file grows its classes,
-module and functions beneath that file, and expanding a class or module wraps
-its members into columns. Nothing is replaced: ancestors and siblings stay in
-view, children are grouped next to their parent with explicit spacing, and
-positions are fixed, so the canvas cannot drift or become a hairball. Calls,
-imports and inheritance are off by default and filterable per kind from the
-**Relations** menu, which also offers edge labels and a one-click reset.
-Aggregated links switch from package to file granularity as you expand, so the
-same relation is never drawn twice. Search expands ancestors in place and jumps
-to and highlights any symbol.
+The UI also supports reopening earlier runs, asking questions over docs + graph (with cached responses), and exploring a deterministic expandable package/file/symbol graph. Relation edges are off by default and can be filtered from the **Relations** menu; search jumps to matching symbols. GitHub-source citations link to the repo, and sidebar API keys are used only during a call.
 
 Both `run`/`local` and `ui` require real provider keys and reject
 `mock/mock-v1`.

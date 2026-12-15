@@ -71,6 +71,15 @@ Fidélité avant/après vérification : 83.6 % / 83.6 %. Précision des citation
 
 ## 6. Reproduction
 
+**Option Docker (recommandée, environnement identique sur toute machine) :**
+
+```bash
+docker compose up --build
+# UI : http://localhost:8501
+```
+
+**Option Python local (3.10–3.13) :**
+
 ```bash
 python -m venv .venv
 # Windows
@@ -81,15 +90,23 @@ python -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-Configurer une clé LLM (`GEMINI_API_KEY` ou `GROQ_API_KEY`), puis :
+Configurer une clé LLM (`GEMINI_API_KEY` ou `GROQ_API_KEY`) puis lancer :
 
 ```bash
 python -m codelens.cli reproduce
+# ou via Docker
+docker compose run --rm cli reproduce
 ```
 
 Sans clé réelle, la commande échoue (pas de résultats `mock`).
 
 ## 7. Captures d’écran
+
+### Écran d’accueil
+![Écran d’accueil](screenshots/homescreen.png)
+
+### Exécution sur un dépôt
+![Exécution sur un dépôt](screenshots/repo-run.png)
 
 ### Interface Ask
 ![Interface Ask](screenshots/ask.png)

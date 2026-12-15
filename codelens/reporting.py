@@ -164,6 +164,15 @@ def build_markdown(results_dir: str | Path, report_dir: str | Path) -> Path:
     add("")
     add("## 6. Reproduction")
     add("")
+    add("**Option Docker (recommandée, environnement identique sur toute machine) :**")
+    add("")
+    add("```bash")
+    add("docker compose up --build")
+    add("# UI : http://localhost:8501")
+    add("```")
+    add("")
+    add("**Option Python local (3.10–3.13) :**")
+    add("")
     add("```bash")
     add("python -m venv .venv")
     add("# Windows")
@@ -174,10 +183,12 @@ def build_markdown(results_dir: str | Path, report_dir: str | Path) -> Path:
     add(".venv/bin/pip install -e .")
     add("```")
     add("")
-    add("Configurer une clé LLM (`GEMINI_API_KEY` ou `GROQ_API_KEY`), puis :")
+    add("Configurer une clé LLM (`GEMINI_API_KEY` ou `GROQ_API_KEY`) puis lancer :")
     add("")
     add("```bash")
     add("python -m codelens.cli reproduce")
+    add("# ou via Docker")
+    add("docker compose run --rm cli reproduce")
     add("```")
     add("")
     add("Sans clé réelle, la commande échoue (pas de résultats `mock`).")
@@ -185,6 +196,8 @@ def build_markdown(results_dir: str | Path, report_dir: str | Path) -> Path:
     add("## 7. Captures d’écran")
     add("")
     for title, name, caption in [
+        ("Écran d’accueil", "homescreen.png", "Page d’accueil de CodeLens."),
+        ("Exécution sur un dépôt", "repo-run.png", "Analyse d’un dépôt dans l’interface."),
         ("Interface Ask", "ask.png", "Chat Ask avec réponse fondée sur les sources."),
         ("Graphe interactif", "graph.png", "Graphe d’architecture avec visite guidée."),
         ("Documentation", "docs.png", "Documentation hiérarchique navigable."),

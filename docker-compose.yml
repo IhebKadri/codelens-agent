@@ -1,0 +1,33 @@
+services:
+  codelens:
+    build: .
+    image: codelens-agent:local
+    ports:
+      - "8501:8501"
+    environment:
+      # Optional: set one of these for real LLM answers (or use the UI Settings)
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - CODELENS_LLM=${CODELENS_LLM:-}
+    volumes:
+      # Persist analysis outputs and cache across runs
+      - ./results:/app/results
+      - ./workspace:/app/workspace
+      - ./data:/app/data
+    command: ["streamlit", "run", "codelens/ui/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true", "--browser.gatherUsageStats=false"]
+
+  # Optional CLI runner:
+  # docker compose run --rm cli python -m codelens.cli --help
+  cli:
+    build: .
+    image: codelens-agent:local
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - CODELENS_LLM=${CODELENS_LLM:-}
+    volumes:
+      - ./results:/app/results
+      - ./workspace:/app/workspace
+      - ./data:/app/data
+    entrypoint: ["python", "-m", "codelens.cli"]
+    profiles: ["cli"]

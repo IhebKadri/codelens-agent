@@ -29,6 +29,32 @@ two interchangeable commands: **`codelens`** and **`clagent`**.
 
 **Supported Python:** 3.10–3.13 (3.11 recommended). Use a fresh virtual environment to avoid version conflicts. You can also use `python -m codelens.cli` without installing the commands.
 
+## Run with Docker (recommended for cross-machine setup)
+
+If Python/package versions differ on another machine, Docker gives a consistent environment (no local Python setup needed):
+
+```bash
+# Build and start the UI
+docker compose up --build
+```
+
+Then open `http://localhost:8501`.
+
+Run CLI commands with the same image:
+
+```bash
+docker compose run --rm cli --help
+docker compose run --rm cli reproduce
+```
+
+To pass API keys, set them in your shell or a local `.env` file:
+
+```bash
+GEMINI_API_KEY=...
+# or
+GROQ_API_KEY=...
+```
+
 ## Installable commands
 
 After `pip install -e .`, `codelens` and `clagent` run the same CLI:

@@ -111,11 +111,15 @@ Sans clé réelle, la commande échoue (pas de résultats `mock`).
 ### Interface Ask
 ![Interface Ask](screenshots/ask.png)
 
-### Graphe interactif (visite guidée)
-![Graphe interactif](screenshots/graph.png)
-
 ### Documentation
-![Documentation](screenshots/docs.png)
+![Documentation — vue d’ensemble](screenshots/doc1.png)
 
-### Vue fichiers
-![Vue fichiers](screenshots/files.png)
+![Documentation — détail d’un symbole](screenshots/doc2.png)
+
+### Graphe interactif
+![Graphe — vue architecture](screenshots/graph1.png)
+
+![Graphe — détails et relations](screenshots/graph2.png)
+
+### Visite guidée du graphe
+![Graphe — visite guidée](screenshots/guided-tour.png)

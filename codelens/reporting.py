@@ -199,8 +199,11 @@ def build_markdown(results_dir: str | Path, report_dir: str | Path) -> Path:
         ("Écran d’accueil", "homescreen.png", "Page d’accueil de CodeLens."),
         ("Exécution sur un dépôt", "repo-run.png", "Analyse d’un dépôt dans l’interface."),
         ("Interface Ask", "ask.png", "Chat Ask avec réponse fondée sur les sources."),
-        ("Graphe interactif", "graph.png", "Graphe d’architecture avec visite guidée."),
-        ("Documentation", "docs.png", "Documentation hiérarchique navigable."),
+        ("Documentation — vue d’ensemble", "doc1.png", "Documentation hiérarchique navigable."),
+        ("Documentation — détail d’un symbole", "doc2.png", "Détail d’une unité de documentation."),
+        ("Graphe — vue architecture", "graph1.png", "Vue architecture du graphe."),
+        ("Graphe — détails et relations", "graph2.png", "Détails d’un nœud et relations."),
+        ("Graphe — visite guidée", "guided-tour.png", "Visite guidée interactive du graphe."),
         ("Vue fichiers", "files.png", "Navigation par dossiers/fichiers et aperçu source."),
     ]:
         add(f"### {title}")

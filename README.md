@@ -82,8 +82,7 @@ codelens reproduce
 
 This fetches the two pinned repositories, runs the frozen evaluation (full
 system, naive baseline and three ablations), builds the MkDocs site and
-node-link graph, and regenerates the four-page French report in `report/report.pdf` and
-`report/report.md`. Everything is written under `results/`.
+node-link graph. Everything is written under `results/`.
 
 Real providers are the default. With no API keys configured the command fails
 with a clear `All LLM providers failed` error instead of silently producing
@@ -271,22 +270,12 @@ scoring rules) was not changed by these controls.
 * Baselines/ablations: naive chunk summarize; no graph; no exploration; no
   verifier. See `codelens/eval/protocol.yaml` and its `protocol_hash`.
 
-## Report
-
-`report/report.pdf` (four pages, French) and `report/report.md` are generated
-from `results/summary.json`. Sections: problem and users, related work
-(including DeepWiki), architecture diagram, datasets, baselines, results,
-ablations, failure analysis, limitations. When real keys are used the report
-states that the offline mock provider was not used; an explicit caveat is added
-only for offline mock runs.
-
 ## Layout
 
 ```
 codelens/       agent, graph, llm, verify, update, docs, qa, ui, reporting, cli
 codelens/eval/  frozen protocol, questions, metrics, fetcher, evaluation runner
 scripts/        call estimator and free-tier quota probe
-report/         generated French report (PDF + Markdown)
 tests/          unit and smoke tests
 docs/           contract, call-budget notes and French teacher explanation
 pyproject.toml  installable codelens / clagent console commands

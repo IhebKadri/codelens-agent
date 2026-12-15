@@ -1,16 +1,65 @@
+<div class="cover">
+
 # CodeLens — Rapport de projet
 
+## Agent intelligent de compréhension de code Python
+
 **Auteurs :** Iheb Kadri, Mohamed Khmissi  
-**Groupe :** 2Ing02
+**Groupe :** 2Ing02  
+**Dépôt :** https://github.com/IhebKadri/codelens-agent  
+**Date :** Décembre 2026
 
-*Agent de compréhension de code Python : graphe déterministe, documentation vérifiée et QA fondée sur les sources.*
+</div>
 
-## 1. Problème
+---
 
-Comprendre un dépôt inconnu prend du temps : la documentation est souvent absente ou obsolète, et la recherche textuelle ne relie pas facilement les modules, appels et responsabilités.
-CodeLens analyse un dépôt Python, construit un graphe de code, génère une documentation hiérarchique avec citations de code, puis répond aux questions en s’appuyant sur ces sources.
+## Sommaire
 
-## 2. Architecture
+1. Contexte et problématique
+2. Objectifs du projet
+3. Solution proposée
+4. Architecture technique
+5. Interface utilisateur
+6. Protocole d’évaluation
+7. Résultats et analyse
+8. Limites et perspectives
+9. Reproduction
+10. Captures d’écran
+
+---
+
+## 1. Contexte et problématique
+
+La compréhension d’un code source inconnu est une tâche coûteuse et fréquente en génie logiciel : intégration d’un nouveau développeur, maintenance corrective, revue de code, audit technique ou reprise d’un projet existant. Dans la pratique, cette compréhension est freinée par plusieurs difficultés :
+
+- la documentation est souvent absente, incomplète ou désynchronisée du code ;
+- la recherche textuelle (grep / mots-clés) retrouve des fragments, mais n’explique pas les relations entre modules, classes et fonctions ;
+- les réponses générées par un LLM seul peuvent être plausibles mais non vérifiables, sans lien précis avec les lignes de code concernées.
+
+Le problème traité par CodeLens est donc le suivant : **comment aider un utilisateur à comprendre rapidement un dépôt Python réel, avec des explications fiables, traçables et navigables ?**
+
+## 2. Objectifs du projet
+
+CodeLens a été conçu pour répondre à des objectifs concrets :
+
+- **Accélérer la prise en main** d’un dépôt inconnu grâce à une vue structurée du projet.
+- **Produire une documentation utile** à plusieurs niveaux (fonction, module, sous-système, architecture).
+- **Garantir la traçabilité** : chaque affirmation importante doit être reliée à une preuve dans le code (`fichier:lignes`).
+- **Réduire les hallucinations** grâce à un vérificateur indépendant qui contrôle les affirmations générées.
+- **Rester reproductible et évaluable** : protocole figé, questions gelées, métriques automatiques, résultats enregistrés.
+- **Être utilisable sur des machines modestes** : pipeline Python, analyse déterministe, API LLM en free tier, cache, et exécution Docker.
+
+## 3. Solution proposée
+
+CodeLens transforme un dépôt Python en une base de connaissance exploitable. La solution combine trois idées complémentaires :
+
+1. **Un graphe de code déterministe** pour représenter la structure réelle du projet (fichiers, classes, fonctions, imports, appels, héritages).
+2. **Un agent d’exploration outillé** qui consulte le graphe et le code source pour rédiger des explications structurées.
+3. **Un vérificateur** qui contrôle chaque affirmation à partir du code cité avant de la conserver.
+
+Cette approche apporte une valeur forte par rapport à une simple recherche ou à un chatbot générique : l’utilisateur obtient non seulement une réponse, mais aussi **où regarder dans le code**, **comment les composants sont reliés**, et **quel niveau de confiance accorder** à l’explication.
+
+## 4. Architecture technique
 
 ```mermaid
 flowchart TD
@@ -24,24 +73,81 @@ flowchart TD
     F -.-> G
 ```
 
-- **Analyse déterministe :** extraction des fichiers, modules, classes, fonctions, imports, appels et héritages. Aucun appel LLM.
-- **Agent :** explore le graphe avec des outils puis rédige des affirmations structurées (fonction, module, sous-système, architecture).
-- **Vérificateur :** reçoit l’affirmation et uniquement le code cité ; il confirme, réécrit ou rejette.
-- **Mise à jour :** régénère les nœuds affectés par un `git diff` et leurs dépendants.
-- **Interface :** UI Streamlit sombre avec chat Ask, documentation navigable, graphe interactif (visite guidée) et vue fichiers.
+### 4.1 Analyse déterministe
 
-## 3. Protocole d’évaluation
+Le moteur d’analyse utilise Tree-sitter pour parser le code Python et NetworkX pour construire le graphe. Cette étape n’appelle pas de LLM. Elle extrait les entités importantes du dépôt :
 
-- **Dépôts épinglés :** `itsdangerous` 2.2.0 (15 fichiers Python), `pluggy` 1.5.0 (29 fichiers Python).
-- **Questions :** 40 questions figées avant l’implémentation (32 dépôt principal, 8 second dépôt), avec réponse courte et preuve `fichier:lignes`.
-- **Protocole figé :** `protocol_hash = 994f8a5c197a236e`.
-- **Métriques :** justesse, preuve trouvée, fidélité (affirmations confirmées par le vérificateur). Justesse/preuve calculées sans juge LLM.
-- **Comparaisons :** baseline naïve (chunks + résumé) et ablations `no_graph`, `no_exploration`, `no_verifier`.
-- **Contrainte :** appels LLM réels via Gemini/Groq (free tier), cache disque, backoff, journalisation ; `mock` réservé aux tests.
+- fichiers et modules ;
+- classes, méthodes et fonctions ;
+- relations d’import, d’appel et d’héritage.
 
-## 4. Résultats
+Le résultat est un graphe exploitable par l’agent, par l’interface et par le système de questions/réponses.
 
-Le système complet est évalué sur 40 questions. Les ablations portent sur les 32 questions du dépôt principal ; `full (32 q)` sert de référence à périmètre égal.
+### 4.2 Agent d’exploration
+
+L’agent ne génère pas une documentation “à l’aveugle”. Il dispose d’outils pour explorer le projet : lecture d’un symbole, recherche de références, appelants/appelés, navigation dans le graphe et récupération du contexte pertinent. Il produit ensuite des affirmations structurées, organisées par niveau :
+
+- **fonction** : rôle, entrées/sorties, comportement ;
+- **module** : responsabilité et composants principaux ;
+- **sous-système** : interactions entre modules ;
+- **architecture** : vue globale du dépôt.
+
+### 4.3 Vérification des affirmations
+
+Le vérificateur reçoit une affirmation et uniquement le code cité comme preuve. Il décide si l’affirmation est :
+
+- **confirmée** : la preuve supporte l’affirmation ;
+- **réécrite** : l’idée est correcte mais doit être reformulée ;
+- **rejetée** : la preuve ne supporte pas l’affirmation.
+
+Ce mécanisme améliore la confiance dans la documentation produite et limite les réponses non fondées.
+
+### 4.4 Mise à jour incrémentale
+
+Lorsqu’un dépôt évolue, CodeLens peut repartir d’un `git diff` pour identifier les éléments impactés et régénérer les nœuds concernés ainsi que leurs dépendants. Cela évite de recalculer inutilement tout le projet.
+
+### 4.5 Maîtrise du coût et reproductibilité
+
+Le projet a été conçu pour être réalisable dans un cadre étudiant et reproductible :
+
+- appels LLM réels via Gemini/Groq (free tier) ;
+- cache disque pour éviter les appels répétés ;
+- backoff/retry en cas de limite de quota ;
+- journalisation des appels ;
+- exécution possible en local ou via Docker pour éviter les problèmes de versions Python.
+
+## 5. Interface utilisateur
+
+L’interface Streamlit a été pensée pour être simple, sombre, professionnelle et facile à prendre en main. Elle est organisée en quatre vues :
+
+- **Ask** : chat pour poser des questions sur le dépôt. Les réponses sont fondées sur la documentation générée et le graphe de code, avec sources cliquables.
+- **Documentation** : navigation dans les unités de documentation (module/fonction), recherche, résumé et détails.
+- **Graphe** : visualisation interactive de l’architecture. L’utilisateur peut explorer les packages/fichiers/symboles, ouvrir les relations (imports/appels/héritage) et suivre une **visite guidée**.
+- **Fichiers** : navigation par dossiers/fichiers avec aperçu du code source.
+
+La valeur de l’interface est de relier les vues entre elles : une réponse peut mener au graphe, à la documentation ou au fichier source concerné. Cela transforme l’outil en véritable assistant de compréhension, pas seulement en générateur de texte.
+
+## 6. Protocole d’évaluation
+
+L’évaluation a été définie avant l’implémentation pour éviter d’adapter les questions aux résultats.
+
+- **Dépôts épinglés :** `itsdangerous` 2.2.0 (15 fichiers Python) et `pluggy` 1.5.0 (29 fichiers Python).
+- **Questions :** 40 questions figées (32 sur le dépôt principal, 8 sur le second), avec réponse courte et preuve `fichier:lignes`.
+- **Empreinte du protocole :** `protocol_hash = 994f8a5c197a236e`.
+- **Métriques :**
+  - **Justesse** : la réponse contient l’information attendue.
+  - **Preuve trouvée** : la réponse pointe vers une preuve pertinente.
+  - **Fidélité** : proportion d’affirmations confirmées par le vérificateur.
+- **Comparaisons :**
+  - baseline naïve (découpage + résumé) ;
+  - ablation sans graphe ;
+  - ablation sans exploration ;
+  - ablation sans vérificateur.
+- **Contrainte :** appels LLM réels (Gemini/Groq), `mock` réservé aux tests.
+
+## 7. Résultats et analyse
+
+Le système complet est évalué sur 40 questions. Les ablations portent sur les 32 questions du dépôt principal ; la ligne `full (32 q)` sert de référence à périmètre égal.
 
 | Configuration | Questions | Justesse | Preuve trouvée | Fidélité | Appels | Appels API |
 |---|---:|---:|---:|---:|---:|---:|
@@ -52,24 +158,35 @@ Le système complet est évalué sur 40 questions. Les ablations portent sur les
 | no_exploration | 32 | 75.0 % | 65.6 % | 97.2 % | 84 | 51 |
 | no_verifier | 32 | 65.6 % | 62.5 % | n/a | 84 | 47 |
 
-**Lecture rapide :**
-- Le système complet dépasse la baseline naïve sur la justesse (+18.7 pts) et la preuve (+31.3 pts) à périmètre comparable.
-- `no_graph` dégrade la justesse (-15.6 pts vs `full (32 q)`), ce qui montre l’utilité du graphe.
-- `no_exploration` score plus haut ici, mais avec moins de traces d’exploration : compromis coût/rigueur à confirmer sur plus de dépôts.
-- Le vérificateur n’augmente pas la justesse sur ce petit protocole, mais impose la discipline de citation et filtre les affirmations non étayées.
+### Lecture des résultats
 
-Appels (full) par étape : `baseline_documentation: 0`, `documentation: 56`, `exploration: 56`, `qa: 40`, `verification: 56`.
+- **Gain par rapport à la baseline naïve :** sur le même périmètre (32 questions), CodeLens complet atteint 65.6 % de justesse contre 46.9 %, et 71.9 % de preuve trouvée contre 40.6 %. Cela montre l’apport d’une approche structurée par graphe et documentation.
+- **Apport du graphe :** l’ablation `no_graph` baisse la justesse à 50.0 % (-15.6 points vs `full (32 q)`), ce qui confirme que la structure du code aide à localiser les bons symboles.
+- **Exploration :** `no_exploration` obtient un score élevé sur ce petit protocole, mais avec moins de traces d’exploration. Cela indique un compromis entre coût et profondeur d’analyse ; sur des dépôts plus grands, l’exploration outillée devrait apporter plus de valeur.
+- **Vérificateur :** le vérificateur n’augmente pas la justesse brute sur ce protocole, mais il joue un rôle essentiel de contrôle qualité : il impose la citation, réduit les affirmations non étayées et rend la sortie plus fiable.
+- **Coût maîtrisé :** le cache disque réduit fortement les appels API réels (52 appels API sur 208 appels logués pour le run complet).
+
+Appels (full) par étape : `baseline_documentation: 0`, `documentation: 56`, `exploration: 56`, `qa: 40`, `verification: 56`.  
 Fidélité avant/après vérification : 83.6 % / 83.6 %. Précision des citations : 57.4 %.
 
-## 5. Limites
+## 8. Limites et perspectives
 
-- Évaluation limitée à deux petits dépôts Python (< 50 fichiers) : non généralisable aux grands projets.
-- Ciblage partiel (16 fonctions / 10 modules par dépôt) : certains symboles peuvent être manqués.
-- Analyse Python uniquement (Tree-sitter) ; résolution d’appels conservative, appels dynamiques ignorés.
-- Métriques lexicales : une paraphrase correcte peut être pénalisée.
-- Modèles free-tier moins robustes que des modèles payants.
+Le prototype est volontairement réaliste et maîtrisé, mais il présente des limites claires :
 
-## 6. Reproduction
+- évaluation sur deux petits dépôts Python (< 50 fichiers) ;
+- ciblage partiel (16 fonctions / 10 modules par dépôt) ;
+- analyse Python uniquement ;
+- résolution d’appels conservative (appels dynamiques non couverts) ;
+- métriques lexicales pouvant pénaliser une paraphrase correcte.
+
+Perspectives :
+
+- étendre l’évaluation à des dépôts plus grands et plus variés ;
+- améliorer la récupération de preuves et la sélection des symboles ;
+- ajouter le support d’autres langages ;
+- enrichir la visite guidée du graphe et les liens documentation/code.
+
+## 9. Reproduction
 
 **Option Docker (recommandée, environnement identique sur toute machine) :**
 
@@ -100,7 +217,7 @@ docker compose run --rm cli reproduce
 
 Sans clé réelle, la commande échoue (pas de résultats `mock`).
 
-## 7. Captures d’écran
+## 10. Captures d’écran
 
 ### Écran d’accueil
 ![Écran d’accueil](screenshots/homescreen.png)

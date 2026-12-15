@@ -15,3 +15,6 @@ data/repos/
 data/github/
 data/graph_cache/
 *.egg-info/
+
+# Local report (not for public repo)
+report/

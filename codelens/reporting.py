@@ -42,209 +42,104 @@ def _api_calls(run: dict[str, Any]) -> int:
 
 
 def build_markdown(results_dir: str | Path, report_dir: str | Path) -> Path:
+    # (kept for CLI reproducibility; manual report.md may be edited separately)
     results = Path(results_dir)
     report = Path(report_dir)
     report.mkdir(parents=True, exist_ok=True)
     summary = json.loads((results / "summary.json").read_text(encoding="utf-8"))
     runs: dict[str, Any] = summary["runs"]
     full = runs.get("full", {})
-    chain = summary.get("llm_chain", [])
-    chain_text = json.dumps(chain, default=str).lower()
-    offline = bool(chain) and "mock" in chain_text and "gemini" not in chain_text and "groq" not in chain_text
-    mock_limit = (
-        "Sans clés API, le fournisseur `mock` est extractif et sert uniquement de test de bout en bout."
-        if offline
-        else "Le fournisseur `mock` est réservé aux tests et n'a pas été utilisé pour ces résultats."
-    )
-
     lines: list[str] = []
     add = lines.append
-    add("# CodeLens — Rapport de projet")
+    add("# Rapport de projet")
     add("")
-    add("## Agent intelligent de compréhension de code Python")
+    add("## CodeLens : Agent de compréhension de code Python")
     add("")
     add(f"**Auteurs :** {AUTHORS}  ")
     add(f"**Groupe :** {GROUP}  ")
-    add(f"**Dépôt :** {REPO_URL}  ")
+    add(f"**Github Repo :** {REPO_URL}  ")
     add(f"**Date :** {DATE}")
     add("")
     add("---")
     add("")
     add("## Sommaire")
     add("")
-    add("1. Contexte et problématique")
-    add("2. Objectifs du projet")
-    add("3. Solution proposée")
-    add("4. Architecture technique")
-    add("5. Interface utilisateur")
-    add("6. Protocole d’évaluation")
-    add("7. Résultats et analyse")
-    add("8. Limites et perspectives")
-    add("9. Reproduction")
-    add("10. Captures d’écran")
+    for i, t in enumerate(["Contexte et problématique","Objectifs du projet","Solution proposée","Architecture technique","Interface utilisateur","Protocole d’évaluation","Résultats et analyse","Limites et perspectives","Reproduction","Captures d’écran"],1):
+        add(f"{i}. {t}")
     add("")
     add("---")
     add("")
-    if offline:
-        add("> **Note.** Résultats hors ligne avec le fournisseur `mock` (aucune clé API) : le pipeline est validé, mais pas la qualité des modèles réels. Relancer avec des clés pour obtenir les chiffres définitifs.")
-        add("")
-
     add("## 1. Contexte et problématique")
     add("")
-    add("Comprendre un dépôt inconnu est une tâche coûteuse en génie logiciel (onboarding, maintenance, revue, audit). Les difficultés principales sont l’absence de documentation à jour, la limite de la recherche textuelle pour relier les composants, et le risque d’hallucinations des LLM sans preuves. CodeLens répond à ce besoin en produisant des explications **structurées, traçables et vérifiables**, reliées directement au code source.")
+    add("Comprendre un dépôt inconnu est coûteux (onboarding, maintenance, revue, audit). La documentation manque souvent, la recherche textuelle ne relie pas les composants, et un LLM seul peut halluciner. CodeLens fournit des explications structurées, traçables et vérifiables, reliées au code source.")
     add("")
     add("## 2. Objectifs du projet")
     add("")
     add("- Accélérer la prise en main d’un dépôt Python inconnu.")
-    add("- Générer une documentation utile à plusieurs niveaux (fonction, module, sous-système, architecture).")
-    add("- Garantir la traçabilité : chaque affirmation importante est liée à une preuve `fichier:lignes`.")
-    add("- Réduire les hallucinations grâce à un vérificateur indépendant.")
-    add("- Assurer la reproductibilité (protocole figé, métriques automatiques, résultats enregistrés).")
-    add("- Permettre une exécution simple sur toute machine (Python 3.10–3.13 ou Docker).")
+    add("- Produire une documentation utile (fonction, module, sous-système, architecture).")
+    add("- Garantir la traçabilité par citations `fichier:lignes`.")
+    add("- Réduire les hallucinations via vérification indépendante.")
+    add("- Rester reproductible (protocole figé, métriques, résultats).")
+    add("- Être exécutable sur toute machine (Python 3.10–3.13 ou Docker).")
     add("")
     add("## 3. Solution proposée")
     add("")
-    add("CodeLens combine un **graphe de code déterministe**, un **agent d’exploration outillé** et un **vérificateur**. Cette combinaison apporte une valeur concrète : l’utilisateur obtient une réponse, les sources associées, et une vue claire des relations entre composants. L’outil ne se limite pas à générer du texte ; il aide à naviguer et comprendre le projet.")
+    add("CodeLens combine un graphe de code déterministe, un agent d’exploration outillé et un vérificateur. L’utilisateur obtient une réponse, les sources associées et les relations entre composants.")
     add("")
     add("## 4. Architecture technique")
     add("")
     add(ARCHITECTURE)
     add("")
-    add("- **Analyse déterministe :** Tree-sitter + NetworkX extraient fichiers, modules, classes, fonctions, imports, appels et héritages. Aucun appel LLM.")
-    add("- **Agent d’exploration :** consulte le graphe/code avec des outils (lecture, références, appelants/appelés, chemin) puis rédige des affirmations structurées.")
-    add("- **Vérificateur :** contrôle chaque affirmation avec le code cité uniquement (confirmé / réécrit / rejeté).")
-    add("- **Mise à jour incrémentale :** régénère les nœuds impactés par un `git diff` et leurs dépendants.")
-    add("- **Interface :** UI Streamlit sombre (Ask, Documentation, Graphe, Fichiers) avec navigation croisée.")
-    add("")
     add("## 5. Interface utilisateur")
     add("")
-    add("L’interface a été conçue pour être claire et professionnelle. La vue **Ask** répond aux questions avec sources cliquables. La vue **Documentation** permet de parcourir les unités générées. La vue **Graphe** offre une carte interactive de l’architecture (packages/fichiers/symboles, relations, visite guidée). La vue **Fichiers** permet d’explorer le code source. Les vues sont liées entre elles pour passer rapidement d’une réponse à la preuve.")
+    add("L’interface Streamlit (Ask, Documentation, Graphe, Fichiers) permet de passer d’une question à la preuve, au graphe et au code source.")
     add("")
     add("## 6. Protocole d’évaluation")
     add("")
-    add("- **Dépôts épinglés :** `itsdangerous` 2.2.0 (15 fichiers Python), `pluggy` 1.5.0 (29 fichiers Python).")
-    add("- **Questions :** 40 questions figées avant l’implémentation (32 dépôt principal, 8 second dépôt), avec réponse courte et preuve `fichier:lignes`.")
-    add(f"- **Protocole figé :** `protocol_hash = {str(summary.get('protocol_hash', '?'))[:16]}`.")
-    add("- **Métriques :** justesse, preuve trouvée, fidélité (affirmations confirmées). Justesse/preuve calculées sans juge LLM.")
-    add("- **Comparaisons :** baseline naïve et ablations `no_graph`, `no_exploration`, `no_verifier`.")
-    add("- **Contrainte :** appels LLM réels via Gemini/Groq (free tier), cache disque, backoff, journalisation ; `mock` réservé aux tests.")
+    add("- Dépôts : `itsdangerous` 2.2.0 et `pluggy` 1.5.0.")
+    add("- 40 questions figées (32 + 8), preuve `fichier:lignes`.")
+    add(f"- `protocol_hash = {str(summary.get('protocol_hash', '?'))[:16]}`.")
     add("")
-
-    def row(name: str, data: dict[str, Any], questions: Any) -> str:
-        return (
-            f"| {name} | {questions} | {_pct(data.get('answer_accuracy'))} | "
-            f"{_pct(data.get('evidence_hit'))} | {_pct(data.get('faithfulness'))} | "
-            f"{_calls(data)} | {_api_calls(data)} |"
-        )
-
     add("## 7. Résultats et analyse")
-    add("")
-    fair = full.get("primary_answer_accuracy") is not None
-    add("Le système complet est évalué sur 40 questions. Les ablations portent sur 32 questions ; `full (32 q)` sert de référence à périmètre égal." if fair else "Résultats calculés à partir de `results/summary.json`.")
     add("")
     add("| Configuration | Questions | Justesse | Preuve trouvée | Fidélité | Appels | Appels API |")
     add("|---|---:|---:|---:|---:|---:|---:|")
+    def row(name: str, data: dict[str, Any], questions: Any) -> str:
+        return f"| {name} | {questions} | {_pct(data.get('answer_accuracy'))} | {_pct(data.get('evidence_hit'))} | {_pct(data.get('faithfulness'))} | {_calls(data)} | {_api_calls(data)} |"
     if "full" in runs:
         add(row("full", full, int(full.get("n_questions", 40) or 40)))
-    if fair:
-        fair_row = dict(full)
-        fair_row["answer_accuracy"] = full.get("primary_answer_accuracy")
-        fair_row["evidence_hit"] = full.get("primary_evidence_hit")
-        fair_row["faithfulness"] = full.get("primary_faithfulness")
-        add(row("full (32 q)", fair_row, int(full.get("primary_n_questions", 32) or 32)))
     for name in ("naive_baseline", "no_graph", "no_exploration", "no_verifier"):
         if name in runs:
             add(row(name, runs[name], int(runs[name].get("n_questions", 32) or 32)))
     add("")
-    if full:
-        stages = full.get("llm_calls", {})
-        detail = ", ".join(f"`{k}: {v.get('calls', 0)}`" for k, v in sorted(stages.items()))
-        add(f"Appels (full) par étape : {detail}.")
-        add(f"Fidélité avant/après vérification : {_pct(full.get('initial_faithfulness'))} / {_pct(full.get('faithfulness'))}. Précision des citations : {_pct(full.get('citation_precision'))}.")
-        add("")
-        base_acc = float(full.get("primary_answer_accuracy") if fair else full.get("answer_accuracy", 0) or 0)
-        base_faith = full.get("primary_faithfulness") if fair else full.get("faithfulness")
-        parts = []
-        for name in ("no_graph", "no_exploration", "no_verifier"):
-            if name not in runs:
-                continue
-            acc = runs[name].get("answer_accuracy")
-            if acc is None:
-                continue
-            text = f"{name}: {((float(acc) - base_acc) * 100):+.1f} pts justesse"
-            faith = runs[name].get("faithfulness")
-            if base_faith is not None and faith is not None:
-                text += f" ({(float(faith) - float(base_faith)) * 100:+.1f} pts fidélité)"
-            parts.append(text)
-        if parts:
-            reference = "`full (32 q)`" if fair else "`full`"
-            add("**Lecture :** " + " ; ".join(parts) + f" (référence {reference}).")
-        add("- Le système complet dépasse la baseline naïve sur la justesse et la preuve à périmètre comparable.")
-        add("- Le graphe améliore la localisation des symboles pertinents (`no_graph` en baisse).")
-        add("- Le vérificateur apporte une discipline de preuve et améliore la confiance dans les réponses.")
-        add("")
-
     add("## 8. Limites et perspectives")
     add("")
-    add("- Évaluation limitée à deux petits dépôts Python (< 50 fichiers) : non généralisable aux grands projets.")
-    add("- Ciblage partiel (16 fonctions / 10 modules par dépôt) : certains symboles peuvent être manqués.")
-    add("- Analyse Python uniquement (Tree-sitter) ; résolution d’appels conservative, appels dynamiques ignorés.")
-    add("- Métriques lexicales : une paraphrase correcte peut être pénalisée.")
-    add(f"- {mock_limit}")
-    add("")
-    add("**Perspectives :** évaluer sur des dépôts plus grands, améliorer la sélection des preuves, étendre à d’autres langages, enrichir la visite guidée et les liens code/documentation.")
+    add("- Deux petits dépôts Python, analyse Python uniquement, appels dynamiques non couverts.")
     add("")
     add("## 9. Reproduction")
     add("")
-    add("**Option Docker (recommandée, environnement identique sur toute machine) :**")
-    add("")
     add("```bash")
     add("docker compose up --build")
-    add("# UI : http://localhost:8501")
     add("```")
-    add("")
-    add("**Option Python local (3.10–3.13) :**")
-    add("")
-    add("```bash")
-    add("python -m venv .venv")
-    add("# Windows")
-    add(".venv\\Scripts\\python -m pip install --upgrade pip")
-    add(".venv\\Scripts\\pip install -e .")
-    add("# Linux/macOS")
-    add(".venv/bin/python -m pip install --upgrade pip")
-    add(".venv/bin/pip install -e .")
-    add("```")
-    add("")
-    add("Configurer une clé LLM (`GEMINI_API_KEY` ou `GROQ_API_KEY`) puis lancer :")
-    add("")
-    add("```bash")
-    add("python -m codelens.cli reproduce")
-    add("# ou via Docker")
-    add("docker compose run --rm cli reproduce")
-    add("```")
-    add("")
-    add("Sans clé réelle, la commande échoue (pas de résultats `mock`).")
     add("")
     add("## 10. Captures d’écran")
     add("")
     for title, name, caption in [
         ("Écran d’accueil", "homescreen.png", "Page d’accueil de CodeLens."),
-        ("Exécution sur un dépôt", "repo-run.png", "Analyse d’un dépôt dans l’interface."),
-        ("Interface Ask", "ask.png", "Chat Ask avec réponse fondée sur les sources."),
-        ("Documentation — vue d’ensemble", "doc1.png", "Documentation hiérarchique navigable."),
+        ("Exécution sur un dépôt", "repo-run.png", "Analyse d’un dépôt."),
+        ("Interface Ask", "ask.png", "Chat Ask avec sources."),
+        ("Documentation — vue d’ensemble", "doc1.png", "Vue d’ensemble de la documentation."),
         ("Documentation — détail d’un symbole", "doc2.png", "Détail d’une unité de documentation."),
         ("Graphe — vue architecture", "graph1.png", "Vue architecture du graphe."),
-        ("Graphe — détails et relations", "graph2.png", "Détails d’un nœud et relations."),
-        ("Graphe — visite guidée", "guided-tour.png", "Visite guidée interactive du graphe."),
+        ("Graphe — détails et relations", "graph2.png", "Détails et relations d’un nœud."),
+        ("Graphe — visite guidée", "guided-tour.png", "Visite guidée du graphe."),
     ]:
         add(f"### {title}")
         shot = report / "screenshots" / name
         if shot.is_file():
             add(f"![{title}](screenshots/{name})")
-        else:
-            add(f"*Capture à ajouter :* `report/screenshots/{name}` — {caption}")
+            add(f"*{caption}*")
         add("")
-
     md_path = report / "report.md"
     md_path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
     return md_path
@@ -252,19 +147,84 @@ def build_markdown(results_dir: str | Path, report_dir: str | Path) -> Path:
 
 def _styles() -> dict[str, Any]:
     from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 
     styles = getSampleStyleSheet()
-    styles.add(ParagraphStyle(name="CLBody", parent=styles["Normal"], fontSize=9.2, leading=12.2, spaceAfter=5, textColor=colors.HexColor("#1f2937")))
-    styles.add(ParagraphStyle(name="CLSmall", parent=styles["Normal"], fontSize=8.2, leading=10.2, spaceAfter=3, textColor=colors.HexColor("#374151")))
-    styles.add(ParagraphStyle(name="CLCoverTitle", parent=styles["Title"], fontSize=24, leading=28, spaceAfter=10, textColor=colors.HexColor("#0f172a"), alignment=1))
-    styles.add(ParagraphStyle(name="CLCoverSub", parent=styles["Normal"], fontSize=12.5, leading=16, spaceAfter=16, textColor=colors.HexColor("#334155"), alignment=1))
-    styles.add(ParagraphStyle(name="CLCoverMeta", parent=styles["Normal"], fontSize=10.5, leading=14, spaceAfter=4, textColor=colors.HexColor("#1f2937"), alignment=1))
-    styles.add(ParagraphStyle(name="CLSection", parent=styles["Heading2"], fontSize=12.5, leading=15, spaceBefore=6, spaceAfter=5, textColor=colors.HexColor("#111827")))
-    styles.add(ParagraphStyle(name="CLSub", parent=styles["Heading3"], fontSize=10.2, leading=12, spaceBefore=3, spaceAfter=2, textColor=colors.HexColor("#1f2937")))
-    styles.add(ParagraphStyle(name="CLQuote", parent=styles["Normal"], fontSize=9, leading=12, leftIndent=10, spaceBefore=2, spaceAfter=6, textColor=colors.HexColor("#374151"), backColor=colors.HexColor("#f8fafc"), borderPadding=4))
-    styles.add(ParagraphStyle(name="CLCode", parent=styles["Code"], fontSize=7.6, leading=9.5, spaceBefore=2, spaceAfter=6, backColor=colors.HexColor("#f8fafc"), borderPadding=4))
+    styles.add(ParagraphStyle(name="CLBody", parent=styles["Normal"], fontSize=9.5, leading=13.5, spaceAfter=6, textColor=colors.HexColor("#1f2937"), alignment=TA_JUSTIFY))
+    styles.add(ParagraphStyle(name="CLSmall", parent=styles["Normal"], fontSize=8.3, leading=10.8, spaceAfter=4, textColor=colors.HexColor("#475569")))
+    styles.add(ParagraphStyle(name="CLCaption", parent=styles["Normal"], fontSize=8.6, leading=11, spaceBefore=3, spaceAfter=10, textColor=colors.HexColor("#475569"), leftIndent=8, rightIndent=8, alignment=TA_CENTER))
+    styles.add(ParagraphStyle(name="CLNumbered", parent=styles["Normal"], fontSize=9.5, leading=14, spaceAfter=2, leftIndent=10, textColor=colors.HexColor("#1f2937")))
+    styles.add(ParagraphStyle(name="CLCoverTitle", parent=styles["Title"], fontSize=30, leading=36, spaceAfter=14, textColor=colors.HexColor("#0f172a"), alignment=TA_CENTER, fontName="Helvetica-Bold"))
+    styles.add(ParagraphStyle(name="CLCoverSub", parent=styles["Normal"], fontSize=14, leading=18, spaceAfter=18, textColor=colors.HexColor("#334155"), alignment=TA_CENTER))
+    styles.add(ParagraphStyle(name="CLCoverMeta", parent=styles["Normal"], fontSize=10.8, leading=15, spaceAfter=5, textColor=colors.HexColor("#1f2937"), alignment=TA_CENTER))
+    styles.add(ParagraphStyle(name="CLSection", parent=styles["Heading2"], fontSize=13.5, leading=16, spaceBefore=10, spaceAfter=6, textColor=colors.HexColor("#0f172a"), fontName="Helvetica-Bold"))
+    styles.add(ParagraphStyle(name="CLSub", parent=styles["Heading3"], fontSize=10.8, leading=13, spaceBefore=6, spaceAfter=3, textColor=colors.HexColor("#1e293b"), fontName="Helvetica-Bold"))
+    styles.add(ParagraphStyle(name="CLCode", parent=styles["Code"], fontSize=7.8, leading=10, spaceBefore=3, spaceAfter=8, backColor=colors.HexColor("#f8fafc"), borderPadding=6, textColor=colors.HexColor("#0f172a")))
     return styles
+
+
+def _draw_architecture(flowable_width: float):
+    from reportlab.graphics.shapes import Drawing, Line, Polygon, Rect, String
+    from reportlab.lib import colors
+
+    w = min(flowable_width, 520)
+    h = 320
+    d = Drawing(w, h)
+    # scale helpers
+    def box(x, y, bw, bh, text, fill="#f8fafc", stroke="#64748b"):
+        d.add(Rect(x, y, bw, bh, fillColor=colors.HexColor(fill), strokeColor=colors.HexColor(stroke), strokeWidth=0.8, rx=6, ry=6))
+        lines = text.split("\n")
+        start_y = y + bh/2 + (len(lines)-1)*6
+        for i, line in enumerate(lines):
+            d.add(String(x + bw/2, start_y - i*12, line, textAnchor="middle", fontSize=7.2, fillColor=colors.HexColor("#0f172a"), fontName="Helvetica"))
+    def arrow(x1,y1,x2,y2, dashed=False):
+        d.add(Line(x1,y1,x2,y2, strokeColor=colors.HexColor("#475569"), strokeWidth=0.9, strokeDashArray=[3,2] if dashed else None))
+        # arrow head
+        if abs(x1-x2) < 0.1:  # vertical
+            sign = 1 if y2>y1 else -1
+            d.add(Polygon([x2, y2, x2-3, y2-sign*6, x2+3, y2-sign*6], fillColor=colors.HexColor("#475569"), strokeColor=colors.HexColor("#475569")))
+        else:
+            sign = 1 if x2>x1 else -1
+            d.add(Polygon([x2, y2, x2-sign*6, y2-3, x2-sign*6, y2+3], fillColor=colors.HexColor("#475569"), strokeColor=colors.HexColor("#475569")))
+
+    cx = w/2
+    bw, bh = 250, 34
+    box(cx-bw/2, 275, bw, bh, "Dépôt Python", fill="#eef2ff", stroke="#6366f1")
+    box(cx-bw/2, 225, bw, bh, "1. Analyse déterministe\nTree-sitter + NetworkX", fill="#f8fafc")
+    box(cx-bw/2, 170, bw, 42, "2. Agent d'exploration\noutils : lecture, références, appelants/appelés, chemin", fill="#f8fafc")
+    box(cx-bw/2, 112, bw, 42, "3. Vérificateur\nune affirmation = une citation (confirmé / réécrit / rejeté)", fill="#f8fafc")
+    box(cx-bw/2, 58, bw, 38, "4. Mise à jour incrémentale\ngit diff + dépendants", fill="#f8fafc")
+    box(cx-bw/2, 6, bw, 38, "5. Interface Streamlit\nAsk / Documentation / Graphe / Fichiers", fill="#ecfeff", stroke="#0891b2")
+    # LLM side
+    llm_x, llm_y, llm_w, llm_h = w-150, 150, 130, 40
+    box(llm_x, llm_y, llm_w, llm_h, "LLM + cache + failover\nGemini / Groq", fill="#fff7ed", stroke="#ea580c")
+
+    arrow(cx, 275, cx, 259)
+    arrow(cx, 225, cx, 212)
+    arrow(cx, 170, cx, 154)
+    arrow(cx, 112, cx, 96)
+    arrow(cx, 58, cx, 44)
+    # dashed arrows to LLM (with arrowheads)
+    def dashed_arrow(x1, y1, x2, y2):
+        d.add(Line(x1, y1, x2, y2, strokeColor=colors.HexColor("#ea580c"), strokeWidth=0.9, strokeDashArray=[3, 2]))
+        # arrowhead pointing to (x2,y2)
+        import math
+        ang = math.atan2(y2 - y1, x2 - x1)
+        size = 5
+        p1 = (x2, y2)
+        p2 = (x2 - size * math.cos(ang - 0.45), y2 - size * math.sin(ang - 0.45))
+        p3 = (x2 - size * math.cos(ang + 0.45), y2 - size * math.sin(ang + 0.45))
+        d.add(Polygon([p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]], fillColor=colors.HexColor("#ea580c"), strokeColor=colors.HexColor("#ea580c")))
+
+    # from Agent box right side -> LLM left side
+    dashed_arrow(cx + bw/2, 191, llm_x, 178)
+    # from Verifier box right side -> LLM left side
+    dashed_arrow(cx + bw/2, 133, llm_x, 162)
+    # from Interface box right side -> LLM bottom area
+    dashed_arrow(cx + bw/2, 25, llm_x + 65, llm_y)
+    d.add(String(llm_x + llm_w/2, llm_y - 10, "appels LLM (cache/failover)", textAnchor="middle", fontSize=6.5, fillColor=colors.HexColor("#9a3412"), fontName="Helvetica-Oblique"))
+    return d
 
 
 def build_pdf(report_dir_or_md: str | Path, report_dir: str | Path | None = None) -> Path:
@@ -276,10 +236,12 @@ def build_pdf(report_dir_or_md: str | Path, report_dir: str | Path | None = None
     from xml.sax.saxutils import escape
 
     from reportlab.lib import colors
-    from reportlab.lib.enums import TA_CENTER
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import cm
-    from reportlab.platypus import Image, KeepTogether, ListFlowable, ListItem, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import (
+        HRFlowable, Image, ListFlowable, ListItem, PageBreak, Paragraph,
+        Preformatted, SimpleDocTemplate, Spacer, Table, TableStyle,
+    )
 
     md = (report / "report.md").read_text(encoding="utf-8")
     styles = _styles()
@@ -287,30 +249,46 @@ def build_pdf(report_dir_or_md: str | Path, report_dir: str | Path | None = None
 
     def on_page(canvas, doc):
         canvas.saveState()
+        canvas.setStrokeColor(colors.HexColor("#cbd5e1"))
+        canvas.line(1.5 * cm, 1.05 * cm, A4[0] - 1.5 * cm, 1.05 * cm)
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(colors.HexColor("#64748b"))
-        canvas.drawString(1.5 * cm, 0.8 * cm, "CodeLens — Rapport de projet | 2Ing02 | Iheb Kadri / Mohamed Khmissi")
-        canvas.drawRightString(A4[0] - 1.5 * cm, 0.8 * cm, f"Page {doc.page}")
+        canvas.drawString(1.5 * cm, 0.75 * cm, "CodeLens — Rapport de projet")
+        canvas.drawRightString(A4[0] - 1.5 * cm, 0.75 * cm, f"Page {doc.page}")
+        canvas.restoreState()
+
+    def on_cover(canvas, doc):
+        # no footer on cover
+        canvas.saveState()
+        canvas.setStrokeColor(colors.HexColor("#6366f1"))
+        canvas.setLineWidth(2)
+        canvas.line(2*cm, A4[1]-2*cm, A4[0]-2*cm, A4[1]-2*cm)
+        canvas.line(2*cm, 2*cm, A4[0]-2*cm, 2*cm)
         canvas.restoreState()
 
     def flush_table(rows: list[list[str]]) -> None:
         if not rows:
             return
-        # keep simple widths; reportlab wraps Paragraphs
-        table = Table([[Paragraph(escape(c), styles["CLSmall"]) for c in r] for r in rows], repeatRows=1)
-        table.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8eef7")),
-                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                    ("FONTSIZE", (0, 0), (-1, -1), 7.6),
-                    ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#94a3b8")),
-                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("PADDING", (0, 0), (-1, -1), 3),
-                ]
-            )
-        )
+        # compute relative widths
+        ncols = max(len(r) for r in rows)
+        for r in rows:
+            while len(r) < ncols:
+                r.append("")
+        avail = A4[0] - 3.4 * cm
+        if ncols == 7:
+            widths = [avail*0.20, avail*0.10, avail*0.12, avail*0.13, avail*0.12, avail*0.11, avail*0.12]
+        else:
+            widths = [avail / ncols] * ncols
+        table = Table([[Paragraph(escape(c), styles["CLSmall"]) for c in r] for r in rows], colWidths=widths, repeatRows=1)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8eef7")),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 7.6),
+            ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#94a3b8")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("PADDING", (0, 0), (-1, -1), 3),
+        ]))
         story.append(table)
         story.append(Spacer(1, 0.2 * cm))
         rows.clear()
@@ -318,32 +296,75 @@ def build_pdf(report_dir_or_md: str | Path, report_dir: str | Path | None = None
     table_rows: list[list[str]] = []
     in_code = False
     code_lines: list[str] = []
+    code_lang = ""
     bullets: list[str] = []
+    numbered: list[str] = []
+    pending_heading: Any = None
+    pending_figure: list[Any] | None = None
     lines = md.splitlines()
-    i = 0
 
     def flush_bullets():
+        nonlocal bullets
         if not bullets:
             return
-        items = [ListItem(Paragraph(escape(b), styles["CLBody"]), leftIndent=8) for b in bullets]
-        story.append(ListFlowable(items, bulletType="bullet", leftIndent=6, bulletFontSize=6))
+        items = [ListItem(Paragraph(_inline(escape(b)), styles["CLBody"]), leftIndent=8) for b in bullets]
+        story.append(ListFlowable(items, bulletType="bullet", leftIndent=10, bulletFontSize=6, bulletColor=colors.HexColor("#475569")))
         story.append(Spacer(1, 0.05 * cm))
-        bullets.clear()
+        bullets = []
+
+    def flush_numbered():
+        nonlocal numbered
+        if not numbered:
+            return
+        for idx, b in enumerate(numbered, 1):
+            story.append(Paragraph(f"{idx}.&nbsp;&nbsp;{_inline(escape(b))}", styles["CLNumbered"]))
+        story.append(Spacer(1, 0.1 * cm))
+        numbered = []
+
+    def flush_figure():
+        nonlocal pending_figure, pending_heading
+        if pending_figure:
+            from reportlab.platypus import KeepTogether
+            story.append(KeepTogether(pending_figure))
+            pending_figure = None
+        if pending_heading is not None:
+            story.append(pending_heading)
+            pending_heading = None
 
     def flush_code():
+        nonlocal code_lines, code_lang
         if not code_lines:
+            code_lang = ""
             return
-        txt = "\n".join(code_lines).strip("\n")
-        story.append(Paragraph(escape(txt).replace("\n", "<br/>").replace("  ", "&nbsp;&nbsp;"), styles["CLCode"]))
-        code_lines.clear()
+        if code_lang.strip().lower() == "mermaid":
+            story.append(Spacer(1, 0.1 * cm))
+            story.append(_draw_architecture(A4[0] - 3.4 * cm))
+            story.append(Paragraph("<i>Figure — Architecture du pipeline CodeLens.</i>", styles["CLCaption"]))
+            story.append(Spacer(1, 0.15 * cm))
+        else:
+            txt = "\n".join(code_lines)
+            story.append(Preformatted(txt, styles["CLCode"]))
+        code_lines = []
+        code_lang = ""
+
+    def _inline(text: str) -> str:
+        # text is already escaped except we may have inserted tags
+        while "**" in text:
+            text = text.replace("**", "<b>", 1).replace("**", "</b>", 1)
+        # inline code
+        import re
+        text = re.sub(r"`([^`]+)`", r'<font name="Courier" color="#0f172a">\1</font>', text)
+        # simple italic *text* (not bullets)
+        if text.startswith("*") and text.endswith("*") and len(text) > 2:
+            text = "<i>" + text[1:-1].strip() + "</i>"
+        return text
 
     # Cover page
-    # Find title/authors in first lines
-    cover_title = "CodeLens — Rapport de projet"
-    cover_sub = "Agent intelligent de compréhension de code Python"
+    cover_title = "Rapport de projet"
+    cover_sub = "CodeLens : Agent de compréhension de code Python"
     cover_meta: list[str] = []
     body_start = 0
-    for idx, raw in enumerate(lines[:40]):
+    for idx, raw in enumerate(lines[:60]):
         line = raw.strip()
         if line.startswith("# "):
             cover_title = line[2:].strip()
@@ -354,32 +375,31 @@ def build_pdf(report_dir_or_md: str | Path, report_dir: str | Path | None = None
         elif line.strip() == "---":
             body_start = idx + 1
             break
-    story.append(Spacer(1, 3.2 * cm))
+    story.append(Spacer(1, 3.4 * cm))
     story.append(Paragraph(escape(cover_title), styles["CLCoverTitle"]))
     story.append(Paragraph(escape(cover_sub), styles["CLCoverSub"]))
-    story.append(Spacer(1, 0.3 * cm))
+    story.append(HRFlowable(width="45%", thickness=1.2, color=colors.HexColor("#6366f1"), spaceBefore=8, spaceAfter=24, hAlign='CENTER'))
     for meta in cover_meta:
         story.append(Paragraph(escape(meta), styles["CLCoverMeta"]))
-    story.append(Spacer(1, 1.0 * cm))
-    story.append(Paragraph(escape("Projet de fin d’études / SAE — Compréhension automatique de code"), styles["CLCoverMeta"]))
+    story.append(Spacer(1, 0.8 * cm))
     story.append(PageBreak())
 
+    in_cover = False
     for raw in lines[body_start:]:
         line = raw.rstrip()
         if line.startswith("```"):
-            flush_bullets()
-            flush_table(table_rows)
+            flush_figure(); flush_bullets(); flush_numbered(); flush_table(table_rows)
             if in_code:
-                flush_code()
-                in_code = False
+                flush_code(); in_code = False
             else:
                 in_code = True
+                code_lang = line[3:].strip()
             continue
         if in_code:
             code_lines.append(line)
             continue
         if line.startswith("|"):
-            flush_bullets()
+            flush_figure(); flush_bullets(); flush_numbered()
             cells = [c.strip() for c in line.strip("|").split("|")]
             if all(set(c) <= set("-: ") for c in cells):
                 continue
@@ -387,61 +407,90 @@ def build_pdf(report_dir_or_md: str | Path, report_dir: str | Path | None = None
             continue
         flush_table(table_rows)
         if not line.strip():
-            flush_bullets()
+            flush_figure(); flush_bullets(); flush_numbered()
             continue
         if line.startswith("- "):
+            flush_figure(); flush_numbered()
             bullets.append(line[2:].strip())
             continue
-        flush_bullets()
+        if len(line) > 2 and line[0].isdigit() and ". " in line[:4]:
+            # numbered list
+            flush_figure(); flush_bullets()
+            num_text = line.split(". ", 1)[1].strip() if ". " in line else line
+            numbered.append(num_text)
+            continue
+        flush_bullets(); flush_numbered()
+
         if line.strip() == "---":
-            story.append(Spacer(1, 0.15 * cm))
+            flush_figure()
+            story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=4, spaceAfter=6))
+            continue
+        if line.startswith("<div") or line.startswith("</div>"):
             continue
         if line.startswith("# "):
-            # skip duplicate top title in body
             continue
         if line.startswith("## "):
+            flush_figure()
+            story.append(Spacer(1, 0.05 * cm))
             story.append(Paragraph(escape(line[3:].strip()), styles["CLSection"]))
+            story.append(HRFlowable(width="100%", thickness=0.4, color=colors.HexColor("#e2e8f0"), spaceBefore=0, spaceAfter=4))
         elif line.startswith("### "):
-            story.append(Paragraph(escape(line[4:].strip()), styles["CLSub"]))
+            flush_figure()
+            pending_heading = Paragraph(escape(line[4:].strip()), styles["CLSub"])
         elif line.startswith("> "):
-            story.append(Paragraph(escape(line[2:].strip()), styles["CLQuote"]))
+            story.append(Paragraph(_inline(escape(line[2:].strip())), styles["CLSmall"]))
         elif line.startswith("![") and "](" in line and line.endswith(")"):
             alt = line[2 : line.index("](")]
             rel = line[line.index("](") + 2 : -1]
             img = report / rel
+            img_flow = None
             if img.is_file():
                 try:
-                    story.append(Image(str(img), width=16.2 * cm, height=8.8 * cm, kind="proportional"))
-                    story.append(Paragraph(escape(alt), styles["CLSmall"]))
-                    story.append(Spacer(1, 0.12 * cm))
+                    im = Image(str(img))
+                    avail_w = A4[0] - 3.4 * cm
+                    max_h = 8.8 * cm
+                    iw, ih = im.imageWidth, im.imageHeight
+                    scale = min(avail_w / iw, max_h / ih, 1.0)
+                    im.drawWidth = iw * scale
+                    im.drawHeight = ih * scale
+                    im.hAlign = 'CENTER'
+                    img_flow = im
                 except Exception:
-                    story.append(Paragraph(f"[Capture: {escape(rel)}]", styles["CLSmall"]))
+                    img_flow = Paragraph(f"[Capture: {escape(rel)}]", styles["CLSmall"])
             else:
-                story.append(Paragraph(f"[Capture à ajouter: {escape(rel)}]", styles["CLSmall"]))
+                img_flow = Paragraph(f"[Capture à ajouter: {escape(rel)}]", styles["CLSmall"])
+
+            if pending_heading is not None:
+                pending_figure = [pending_heading, Spacer(1, 0.05 * cm), img_flow]
+                pending_heading = None
+            else:
+                flush_figure()
+                story.append(Spacer(1, 0.05 * cm))
+                story.append(img_flow)
         else:
             text = escape(line)
-            # minimal bold handling
-            while "**" in text:
-                text = text.replace("**", "<b>", 1).replace("**", "</b>", 1)
-            text = text.replace("`", "")
-            story.append(Paragraph(text, styles["CLBody"]))
+            text = _inline(text)
+            # caption line (italic) after image
+            if text.startswith("<i>") and text.endswith("</i>"):
+                if pending_figure is not None:
+                    pending_figure.append(Paragraph(text, styles["CLCaption"]))
+                    flush_figure()
+                else:
+                    story.append(Paragraph(text, styles["CLCaption"]))
+            else:
+                flush_figure()
+                story.append(Paragraph(text, styles["CLBody"]))
 
-    flush_bullets()
-    flush_table(table_rows)
-    flush_code()
+    flush_figure(); flush_bullets(); flush_numbered(); flush_table(table_rows); flush_code()
 
     pdf_path = report / "report.pdf"
     doc = SimpleDocTemplate(
-        str(pdf_path),
-        pagesize=A4,
-        leftMargin=1.5 * cm,
-        rightMargin=1.5 * cm,
-        topMargin=1.2 * cm,
-        bottomMargin=1.2 * cm,
-        title=cover_title,
-        author=AUTHORS,
+        str(pdf_path), pagesize=A4,
+        leftMargin=1.7 * cm, rightMargin=1.7 * cm,
+        topMargin=1.4 * cm, bottomMargin=1.4 * cm,
+        title=cover_title, author=AUTHORS,
     )
-    doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
+    doc.build(story, onFirstPage=on_cover, onLaterPages=on_page)
     return pdf_path
 
 

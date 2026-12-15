@@ -1,14 +1,14 @@
-# Free and open-source dependencies. Python 3.10+ (tested on 3.11).
-tree-sitter==0.24.0
-tree-sitter-python==0.23.6
-networkx==3.6.1
-pyvis==0.3.2
-jsonschema==4.26.0
-requests==2.34.2
-PyYAML==6.0.4
-mkdocs==1.6.1
-GitPython==3.2.1
-reportlab==5.1.0
-pypdf==7.1.1
-pytest==9.2.0
-streamlit==1.51.0
+# Free and open-source dependencies. Supported Python: 3.10, 3.11, 3.12, 3.13.
+tree-sitter>=0.24.0,<0.25.0
+tree-sitter-python>=0.23.6,<0.24.0
+networkx>=3.4.2,<3.7
+pyvis>=0.3.2,<0.4
+jsonschema>=4.20.0,<5
+requests>=2.31.0,<3
+PyYAML>=6.0.1,<7
+mkdocs>=1.6.0,<2
+GitPython>=3.1.40,<4
+reportlab>=4.2.0,<5
+pypdf>=5.0.0,<7
+pytest>=8.0.0,<10
+streamlit>=1.40.0,<2

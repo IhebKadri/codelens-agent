@@ -17,15 +17,17 @@ global rate limiter. No local model is downloaded or run.
 ```bash
 python -m venv .venv
 # Windows
+.venv\Scripts\python -m pip install --upgrade pip
 .venv\Scripts\pip install -e .
 # Linux / macOS
+.venv/bin/python -m pip install --upgrade pip
 .venv/bin/pip install -e .
 ```
 
 `pip install -e .` installs the dependencies from `requirements.txt` and creates
-two interchangeable commands: **`codelens`** and **`clagent`**. Python 3.10+ is
-required (tested on 3.11). You can also use `python -m codelens.cli` without
-installing the commands.
+two interchangeable commands: **`codelens`** and **`clagent`**.
+
+**Supported Python:** 3.10–3.13 (3.11 recommended). Use a fresh virtual environment to avoid version conflicts. You can also use `python -m codelens.cli` without installing the commands.
 
 ## Installable commands
 
